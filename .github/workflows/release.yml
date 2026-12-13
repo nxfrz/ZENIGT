@@ -20,6 +20,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - run: choco install nsis -y --no-progress
       - run: cmake -S . -B build
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
@@ -34,6 +35,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-34" "cmake;3.22.1" "ndk;26.1.10909125"
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
       - run: gradle -p android assembleDebug --no-daemon
@@ -41,7 +43,7 @@ jobs:
         with: { name: apk, path: android/app/build/outputs/apk/debug/*.apk }
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && (needs.deb.result == 'success' || needs.exe.result == 'success' || needs.apk.result == 'success') }}
     needs: [deb, exe, apk]
     runs-on: ubuntu-latest
     permissions: { contents: write }

@@ -1,0 +1,43 @@
+ZENIGH ENGINE — PATCH ÉDITEUR V0.1
+==================================
+
+Contenu du patch
+----------------
+- Interface sombre remaniée, barre d'outils et menus.
+- Paramètres avec trois niveaux FACILE / MOYEN / DIFFICILE.
+- Niveau mémorisé entre les lancements (QSettings).
+- Affichage des panneaux adapté au niveau choisi.
+- Sélecteur de vue 2D / 3D / VR dans la barre d'outils.
+- Zone de travail avec repères visuels distincts pour 2D, 3D et VR.
+- Commandes Play / Pause / Stop (état d'aperçu uniquement à ce stade).
+
+IMPORTANT — ÉTAT RÉEL
+---------------------
+Ce patch améliore l'éditeur Qt et ses interactions d'interface. Il ne prétend pas
+implémenter le rendu Vulkan, le moteur physique complet, le runtime VR, les
+shaders/post-processing, le hot reload, le profiler ou le debugger. Les vues 2D,
+3D et VR sont actuellement des aperçus d'éditeur. Les boutons Play/Pause/Stop
+signalent l'état demandé mais ne lancent pas encore une simulation de jeu.
+
+INSTALLATION WINDOWS (PowerShell)
+---------------------------------
+1. Décompresser ce ZIP à la racine du dépôt ZENIGT-main (en conservant les dossiers).
+2. Accepter le remplacement des cinq fichiers existants.
+3. Depuis la racine du dépôt, exécuter :
+
+   cmake --preset windows-vs2022-editor
+   cmake --build --preset windows-release --config Release
+
+4. Lancer l'exécutable zenigh_editor.exe produit dans le dossier build.
+
+Qt 6 Widgets et Visual Studio 2022 avec les outils C++ sont nécessaires pour
+compiler l'éditeur. Si CMake ne trouve pas Qt6, définir CMAKE_PREFIX_PATH vers
+le dossier d'installation de Qt 6 (par exemple son dossier contenant Qt6Config.cmake).
+
+VÉRIFICATION DU MOTEUR SANS L'ÉDITEUR
+------------------------------------
+   cmake --preset windows-vs2022
+   cmake --build --preset windows-release --config Release
+   ctest --preset windows-release
+
+Le ZIP ne modifie aucun fichier du moteur core ni aucune scène existante.

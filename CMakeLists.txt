@@ -85,7 +85,7 @@ if(WIN32)
   # Logo, raccourcis Menu Démarrer + Bureau, lancement du Hub
   set(CPACK_NSIS_MUI_ICON   "${CMAKE_SOURCE_DIR}/branding/zenigh.ico")
   set(CPACK_NSIS_MUI_UNIICON "${CMAKE_SOURCE_DIR}/branding/zenigh.ico")
-  set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\zenigh_hub.exe")
+  set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\zenigh_hub.exe")
   set(CPACK_NSIS_DISPLAY_NAME "ZENIGH ENGINE")
   set(CPACK_NSIS_PACKAGE_NAME "ZENIGH ENGINE")
   set(CPACK_PACKAGE_EXECUTABLES "zenigh_hub" "ZENIGH ENGINE")

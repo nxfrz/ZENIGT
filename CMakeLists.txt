@@ -36,3 +36,44 @@ if(ZENIGH_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()
+
+# ---------------------------------------------------------------------------
+# Installation et paquets (.deb sous Linux, .exe NSIS sous Windows)
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+
+install(TARGETS zenigh_engine zenigh_ai
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/zenigh COMPONENT sdk)
+install(DIRECTORY engine/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/zenigh COMPONENT sdk
+        FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY ai/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/zenigh/ai COMPONENT sdk
+        FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY shaders projects docs
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/zenigh COMPONENT runtime)
+install(FILES README.md LICENSE
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/zenigh COMPONENT runtime)
+if(ZENIGH_BUILD_TOOLS)
+  install(TARGETS zenigh_project_creator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
+endif()
+
+set(CPACK_PACKAGE_NAME "zenigh-engine")
+set(CPACK_PACKAGE_VENDOR "ZENIGH")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "ZENIGH ENGINE - moteur de jeux video independant")
+set(CPACK_PACKAGE_CONTACT "nxfrz")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
+set(CPACK_COMPONENTS_ALL runtime sdk)
+if(WIN32)
+  set(CPACK_GENERATOR "NSIS;ZIP")
+  set(CPACK_PACKAGE_INSTALL_DIRECTORY "ZENIGH ENGINE")
+  set(CPACK_NSIS_MODIFY_PATH ON)
+else()
+  set(CPACK_GENERATOR "DEB;TGZ")
+  set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+  set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+  set(CPACK_DEB_COMPONENT_INSTALL OFF)
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+endif()
+include(CPack)

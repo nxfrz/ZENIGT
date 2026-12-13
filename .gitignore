@@ -7,3 +7,8 @@ CMakeUserSettings.json
 .env
 *.key
 secrets*
+
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties

@@ -23,6 +23,6 @@ Détails : `docs/INSTALLATION.md`.
 
 ## Paquets d'installation
 - **.deb** (Linux) : `cpack --config build/CPackConfig.cmake -G DEB` → `sudo dpkg -i zenigh-engine_*.deb` (testé).
-- **.exe** (Windows, installeur NSIS) : `cpack --config build/CPackConfig.cmake -C Release -G NSIS` (construit par la CI, non testé).
+- **.exe** (Windows, installeur NSIS : installe ZENIGH Hub avec raccourcis Menu Démarrer et Bureau) : `cpack --config build/CPackConfig.cmake -C Release -G NSIS` (construit par la CI, non testé).
 - **.apk** (Android) : `gradle -p android assembleDebug` (SDK/NDK requis ; construit par la CI, non testé).
 Le workflow `.github/workflows/release.yml` produit les trois ; un tag `vX.Y.Z` les publie dans une Release GitHub.

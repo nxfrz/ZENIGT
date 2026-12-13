@@ -1,0 +1,5 @@
+format=1
+name=ExampleProject
+engine_version=0.1.0
+mode=beginner
+main_scene=Scenes/Main.zscene

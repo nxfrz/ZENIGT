@@ -1,0 +1,6 @@
+foreach(name CoreTests SceneTests AssetTests RendererTests)
+  add_executable(${name} ${name}.cpp)
+  target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(${name} PRIVATE zenigh_ai)
+  add_test(NAME ${name} COMMAND ${name})
+endforeach()

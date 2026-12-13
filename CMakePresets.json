@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "ZENIGH_BUILD_TESTS": "ON" }
+    },
+    {
+      "name": "windows-vs2022",
+      "inherits": "base",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows-vs2022-editor",
+      "inherits": "windows-vs2022",
+      "cacheVariables": { "ZENIGH_BUILD_EDITOR": "ON" }
+    },
+    {
+      "name": "linux-ninja",
+      "inherits": "base",
+      "generator": "Ninja",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-release", "configurePreset": "windows-vs2022", "configuration": "Release" },
+    { "name": "linux-release", "configurePreset": "linux-ninja" }
+  ],
+  "testPresets": [
+    { "name": "windows-release", "configurePreset": "windows-vs2022", "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "linux", "configurePreset": "linux-ninja", "output": { "outputOnFailure": true } }
+  ]
+}

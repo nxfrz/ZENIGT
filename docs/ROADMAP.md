@@ -7,12 +7,12 @@ Légende : [x] fait et testé · [~] écrit mais non testé · [ ] à faire
 - [x] Core : Logger, Time (pas fixe), Application (boucle), Engine
 - [x] ECS : EntityManager (générations), World, composants, systèmes
 - [x] Scene : entités, Transform, sauvegarde/chargement texte versionné
-- [x] Physics : gravité (Euler) + détection AABB (sans résolution)
+- [x] Physics : gravité, corps rigides (translation), boîtes AABB + sphères, résolution par impulsions (rebond, frottement), triggers, raycasting, joints distance/ressort — 12 scénarios testés (PhysicsTests). Limites : pas de rotation des corps, pas de broadphase (O(n²)), pas de capsules/meshes
 - [x] Resources : AssetManager (chemins sécurisés, ressources manquantes)
 - [x] Input : InputManager, ActionMap · Animation : pistes Vec3 + Animator
 - [x] Renderer : chargement/validation SPIR-V (Shader)
 - [x] ProjectGenerator + outil `zenigh_project_creator`
-- [x] Tests automatisés (4 exécutables) — vérifiés avec g++ sous Linux
+- [x] Tests automatisés (5 exécutables) — vérifiés avec g++ sous Linux
 - [~] CI GitHub Actions et CMakePresets : écrits, jamais exécutés
 - [~] Éditeur Qt 6 (fenêtre, panneaux, menus, thème sombre) : écrit, jamais compilé
 - [ ] Initialisation Vulkan (instance, device, swapchain, viewport)

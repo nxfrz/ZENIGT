@@ -282,11 +282,17 @@ GameRuntime& EditorServer::Runtime() {
     return *m_runtime;
 }
 
+void EditorServer::Advance(double dt) {
+    std::lock_guard<std::recursive_mutex> lock(m_runtimeLock);
+    Runtime().FixedStep(dt);
+}
+
 bool EditorServer::IsRunning() const noexcept { return m_http && m_http->IsRunning(); }
 std::uint16_t EditorServer::Port() const noexcept { return m_http ? m_http->Port() : 0; }
 std::uint64_t EditorServer::RequestCount() const { return m_http ? m_http->RequestCount() : 0; }
 
 bool EditorServer::Start(const Options& options) {
+    std::lock_guard<std::recursive_mutex> lock(m_runtimeLock);
     m_options = options;
     Runtime();                                        // scène de démo prête
     // Le Hub peut demander l'ouverture directe d'un projet (accès au moteur).
@@ -313,15 +319,27 @@ void EditorServer::Stop() {
 void EditorServer::RegisterRoutes() {
     HttpServer& http = *m_http;
 
+    // Chaque route touche la scène : on les enveloppe toutes pour qu'elles
+    // soient seules avec le moteur. HttpServer::AcceptLoop appelle les handlers
+    // directement depuis son thread, sans passer par HandleApi : le verrou doit
+    // donc être pris ici, sinon créer/ouvrir un projet détruit la scène pendant
+    // que la boucle principale la fait avancer (plantage du processus).
+    auto route = [this, &http](const std::string& path, HttpServer::Handler handler) {
+        http.Route(path, [this, handler](const std::string& method, const std::string& body) {
+            std::lock_guard<std::recursive_mutex> lock(m_runtimeLock);
+            return handler(method, body);
+        });
+    };
+
     // État complet : scène, entités, stats, scripts.
-    http.Route("/api/scene", [this](const std::string&, const std::string&) {
+    route("/api/scene", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = SceneJson();
         return r;
     });
 
     // Un pas de simulation (jeu).
-    http.Route("/api/step", [this](const std::string&, const std::string& body) {
+    route("/api/step", [this](const std::string&, const std::string& body) {
         const double dt = std::atof(JsonNumberField(body, "dt", "0.0166667").c_str());
         const std::string steps = JsonNumberField(body, "steps", "1");
         const int count = std::max(1, std::atoi(steps.c_str()));
@@ -333,7 +351,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Rendu du viewport en PNG (data-URL).
-    http.Route("/api/viewport", [this](const std::string&, const std::string&) {
+    route("/api/viewport", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.contentType = "text/plain";
         r.body = RenderPngBase64();
@@ -341,7 +359,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Créer une entité : {"name":"...","primitive":0}
-    http.Route("/api/entity/add", [this](const std::string&, const std::string& body) {
+    route("/api/entity/add", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const std::string name = JsonStringField(body, "name");
         const int primitive = std::atoi(JsonNumberField(body, "primitive", "0").c_str());
@@ -355,7 +373,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Supprimer : {"id":N}
-    http.Route("/api/entity/remove", [this](const std::string&, const std::string& body) {
+    route("/api/entity/remove", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
         for (EntityId e : rt.GetScene().Entities()) {
@@ -370,7 +388,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Transform : {"id":N,"x":..,"y":..,"z":..,"rx":..,"ry":..,"rz":..,"sx":..,"sy":..,"sz":..}
-    http.Route("/api/entity/transform", [this](const std::string&, const std::string& body) {
+    route("/api/entity/transform", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
         for (EntityId e : rt.GetScene().Entities()) {
@@ -394,7 +412,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Attacher un script : {"id":N,"source":"..."}
-    http.Route("/api/script/attach", [this](const std::string&, const std::string& body) {
+    route("/api/script/attach", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
         const std::string source = JsonStringField(body, "source");
@@ -412,7 +430,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Console : évaluer une expression ZenScript.
-    http.Route("/api/eval", [this](const std::string&, const std::string& body) {
+    route("/api/eval", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const std::string expression = JsonStringField(body, "expression");
         const ScriptValue value = rt.GetScripts().Evaluate(expression, &rt.GetScene().GetWorld(), {},
@@ -424,7 +442,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Compilation de script : {"source":"..."} -> diagnostics
-    http.Route("/api/script/check", [this](const std::string&, const std::string& body) {
+    route("/api/script/check", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const std::string source = JsonStringField(body, "source");
         const bool ok = rt.GetScripts().CompileCheck(source);
@@ -444,7 +462,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Sauvegarde / chargement
-    http.Route("/api/scene/save", [this](const std::string&, const std::string& body) {
+    route("/api/scene/save", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const std::string path = JsonStringField(body, "path");
         const bool ok = !path.empty() && rt.GetScene().Save(path);
@@ -452,7 +470,7 @@ void EditorServer::RegisterRoutes() {
         r.body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
         return r;
     });
-    http.Route("/api/scene/load", [this](const std::string&, const std::string& body) {
+    route("/api/scene/load", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const std::string path = JsonStringField(body, "path");
         const bool loaded = !path.empty() && rt.LoadScene(path);
@@ -463,7 +481,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Nouvelle scène de démo
-    http.Route("/api/scene/reset", [this](const std::string&, const std::string&) {
+    route("/api/scene/reset", [this](const std::string&, const std::string&) {
         Runtime().CreateDemoScene();
         HttpServer::Response r;
         r.body = SceneJson();
@@ -475,20 +493,20 @@ void EditorServer::RegisterRoutes() {
     // Projets : le Hub (page d'accueil) crée ou ouvre un projet puis laisse
     // l'utilisateur entrer directement dans l'éditeur.
     // ------------------------------------------------------------------
-    http.Route("/api/project", [this](const std::string&, const std::string&) {
+    route("/api/project", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = ProjectJson();
         return r;
     });
 
-    http.Route("/api/projects", [this](const std::string&, const std::string&) {
+    route("/api/projects", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = ProjectsJson();
         return r;
     });
 
     // Créer un projet : {"name":"MonJeu","directory":"/chemin/du/projet"}
-    http.Route("/api/project/create", [this](const std::string&, const std::string& body) {
+    route("/api/project/create", [this](const std::string&, const std::string& body) {
         const std::string name = JsonStringField(body, "name");
         std::string directory = JsonStringField(body, "directory");
         if (directory.empty() && !m_options.projectsDir.empty() && !name.empty()) {
@@ -517,7 +535,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Ouvrir un projet existant : {"directory":"/chemin/du/projet"}
-    http.Route("/api/project/open", [this](const std::string&, const std::string& body) {
+    route("/api/project/open", [this](const std::string&, const std::string& body) {
         const std::string directory = JsonStringField(body, "directory");
         std::string error;
         if (directory.empty()) {
@@ -533,7 +551,7 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Enregistrer un script dans le projet : {"source":"...","name":"joueur"}
-    http.Route("/api/script/save", [this](const std::string&, const std::string& body) {
+    route("/api/script/save", [this](const std::string&, const std::string& body) {
         const std::string source = JsonStringField(body, "source");
         std::string name = JsonStringField(body, "name");
         if (name.empty()) name = "script";
@@ -561,7 +579,7 @@ void EditorServer::RegisterRoutes() {
         return r;
     });
 
-    http.Route("/api/quit", [this](const std::string&, const std::string&) {
+    route("/api/quit", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = "{\"ok\":true}";
         Stop();
@@ -571,6 +589,8 @@ void EditorServer::RegisterRoutes() {
 
 HttpServer::Response EditorServer::HandleApi(const std::string& method, const std::string& path,
                                              const std::string& body) {
+    // Un handler lit ou modifie la scène : il doit être seul avec le moteur.
+    std::lock_guard<std::recursive_mutex> lock(m_runtimeLock);
     if (!m_http) {
         m_http = std::make_unique<HttpServer>();
         RegisterRoutes();

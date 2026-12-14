@@ -61,7 +61,7 @@ private:
     std::atomic<bool> m_running{false};
     std::uint16_t m_port = 0;
     // Descripteur natif : int sous POSIX, SOCKET (pointeur-sized) sous Winsock.
-    std::intptr_t m_listenFd = -1;
+    std::atomic<std::intptr_t> m_listenFd{-1};
     std::thread m_thread;
     std::atomic<std::uint64_t> m_requests{0};
 };

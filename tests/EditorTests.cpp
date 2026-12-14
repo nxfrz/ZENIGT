@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
 #include <string>
+#include <thread>
 
 #include "EditorServer.h"
 #include "networking/HttpServer.h"
@@ -326,6 +328,61 @@ static void TestScriptAuthoring() {
     fs::remove_all(root, ec);
 }
 
+// Non-régression : le serveur HTTP traite les requêtes dans son propre thread
+// pendant que la boucle principale fait avancer la simulation. Créer et ouvrir
+// un projet remplace la scène : sans verrou, la simulation détruisait des
+// composants sur une scène en cours de remplacement (plantage du processus,
+// page « connexion échouée » dans le navigateur). Ce test stresse exactement
+// cette concurrence et vérifie qu'aucune requête n'échoue.
+static void TestConcurrentProjectAccess() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_race";
+    fs::remove_all(root, ec);
+    fs::create_directories(root, ec);
+
+    editorweb::EditorServer::Options options;
+    options.port = 0;
+    options.projectsDir = root.generic_string();
+    editorweb::EditorServer server;
+    CHECK(server.Start(options));
+
+    std::atomic<bool> stop{false};
+    std::atomic<int> steps{0};
+    // La boucle de simulation, comme dans main() : elle tourne sans arrêt.
+    std::thread simulation([&] {
+        while (!stop.load()) {
+            server.Advance(1.0 / 60.0);
+            steps.fetch_add(1);
+        }
+    });
+
+    // Pendant ce temps, l'interface enchaîne créations, ouvertures et lectures.
+    for (int i = 0; i < 20; ++i) {
+        const fs::path dir = root / ("Projet" + std::to_string(i));
+        const HttpServer::Response created = server.HandleApi(
+            "POST", "/api/project/create",
+            "{\"name\":\"Projet" + std::to_string(i) + "\",\"directory\":\"" +
+                dir.generic_string() + "\"}");
+        CHECK(created.status == 200);
+        const HttpServer::Response opened = server.HandleApi(
+            "POST", "/api/project/open", "{\"directory\":\"" + dir.generic_string() + "\"}");
+        CHECK(opened.status == 200);
+        const HttpServer::Response scene = server.HandleApi("GET", "/api/scene", "");
+        CHECK(scene.status == 200);
+        CHECK(Contains(scene.body, "\"entities\""));
+    }
+
+    stop = true;
+    simulation.join();
+    server.Stop();
+
+    // Le moteur a réellement tourné en parallèle des requêtes.
+    CHECK(steps.load() > 0);
+    CHECK(server.Runtime().GetScene().Entities().size() > 0);
+    fs::remove_all(root, ec);
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -337,5 +394,6 @@ int main() {
     TestProjectCreateAndOpen();
     TestJsonFieldEscapes();
     TestScriptAuthoring();
+    TestConcurrentProjectAccess();
     return testutil::Finish("EditorTests");
 }

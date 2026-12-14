@@ -56,11 +56,17 @@ la compilation (Ctrl+Entrée, diagnostics avec ligne et colonne), on attache le
 script à l'entité sélectionnée — il tourne immédiatement dans la simulation —
 puis on l'enregistre dans `<projet>/Scripts/<nom>.zs` via `/api/script/save`.
 
-Le **Hub Windows** (`zenigh_hub`) ne s'arrête plus à « l'éditeur arrive » : le
-bouton « Ouvrir l'éditeur », et la création d'un projet, lancent
-`zenigh_editor_web.exe` (copié à côté du Hub par CMake) et ouvrent son URL. Le
-port est choisi par l'OS et transmis par `--url-file` ; le Hub arrête le serveur
-à sa fermeture. Options associées : `--open-project DIR`, `--url-file PATH`.
+Le **Hub Windows** (`zenigh_hub`) ne s'arrête plus à « l'éditeur arrive » : au
+premier lancement il ouvre directement le moteur, et le bouton « Ouvrir
+l'éditeur » comme la création d'un projet lancent `zenigh_editor_web.exe` puis
+son URL. Le port est choisi par l'OS et transmis par `--url-file` ; le Hub
+arrête le serveur à sa fermeture. Options associées : `--open-project DIR`,
+`--url-file PATH`.
+
+L'interface (HTML/CSS/JS) est livrée dans un dossier `web` **à côté du
+binaire** : `ResolveWebRoot` cherche `web/` près de l'exécutable avant de
+retomber sur le chemin de compilation. CMake copie ce dossier après le build et
+le paquet l'installe dans `bin/web`, avec `zenigh_editor_web` dans `bin`.
 
 - `engine/networking/HttpServer.*` : serveur HTTP minimal (routes, fichiers
   statiques, types MIME, protection contre « .. » dans les chemins).

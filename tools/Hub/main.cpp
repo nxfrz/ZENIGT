@@ -67,6 +67,23 @@ std::filesystem::path ExeDir() {
     return std::filesystem::path(exe).parent_path();
 }
 
+// L'éditeur peut se trouver à côté du Hub (installation), dans bin/ (arbre
+// d'installation Unix) ou dans le dossier de build (développement).
+std::filesystem::path FindEditor() {
+    const std::filesystem::path dir = ExeDir();
+    const std::filesystem::path candidates[] = {
+        dir / L"zenigh_editor_web.exe",
+        dir / L"bin" / L"zenigh_editor_web.exe",
+        dir.parent_path() / L"bin" / L"zenigh_editor_web.exe",
+        dir.parent_path() / L"zenigh_editor_web.exe",
+    };
+    std::error_code ec;
+    for (const auto& candidate : candidates) {
+        if (std::filesystem::exists(candidate, ec)) return candidate;
+    }
+    return {};
+}
+
 void StopEditor() {
     if (g_editor.hProcess) {
         TerminateProcess(g_editor.hProcess, 0);
@@ -77,13 +94,19 @@ void StopEditor() {
 }
 
 // Démarre l'éditeur (serveur local) et ouvre son URL. `projectDir` peut être
-// vide : l'éditeur part alors sur sa scène de démonstration.
-void LaunchEditor(HWND owner, const std::wstring& projectDir) {
-    const std::filesystem::path editor = ExeDir() / L"zenigh_editor_web.exe";
-    if (!std::filesystem::exists(editor)) {
+// vide : l'éditeur part alors sur sa page d'accueil. `quiet` évite une boîte de
+// dialogue au démarrage automatique, pour ne pas bloquer l'utilisateur.
+void LaunchEditor(HWND owner, const std::wstring& projectDir, bool quiet = false) {
+    const std::filesystem::path editor = FindEditor();
+    if (editor.empty()) {
+        if (quiet) {
+            SetWindowTextW(g_status, L"Éditeur introuvable : installez ZENIGH ENGINE avec l'éditeur.");
+            return;
+        }
         MessageBoxW(owner,
                     L"zenigh_editor_web.exe est introuvable à côté du Hub.\n"
-                    L"Compilez la cible zenigh_editor_web (cmake --build build).",
+                    L"Réinstallez ZENIGH ENGINE (l'éditeur est livré avec), ou compilez la\n"
+                    L"cible zenigh_editor_web : cmake --build build --target zenigh_editor_web",
                     L"ZENIGH Hub", MB_ICONERROR);
         return;
     }
@@ -106,13 +129,18 @@ void LaunchEditor(HWND owner, const std::wstring& projectDir) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                        ExeDir().c_str(), &si, &g_editor)) {
-        MessageBoxW(owner, L"Impossible de démarrer l'éditeur.", L"ZENIGH Hub", MB_ICONERROR);
+                        editor.parent_path().c_str(), &si, &g_editor)) {
+        if (!quiet) {
+            MessageBoxW(owner, L"Impossible de démarrer l'éditeur.", L"ZENIGH Hub", MB_ICONERROR);
+        }
         return;
     }
 
     // L'éditeur écrit son URL dès que le serveur écoute (port choisi par l'OS).
-    for (int i = 0; i < 200; ++i) {
+    // Au démarrage automatique on attend moins : la fenêtre du Hub ne doit pas
+    // rester figée si l'éditeur ne répond pas.
+    const int attempts = quiet ? 60 : 200;
+    for (int i = 0; i < attempts; ++i) {
         if (std::filesystem::exists(urlFile, ec)) break;
         Sleep(50);
     }
@@ -123,11 +151,15 @@ void LaunchEditor(HWND owner, const std::wstring& projectDir) {
         std::filesystem::remove(urlFile, ec);
     }
     if (url.empty()) {
-        MessageBoxW(owner, L"L'éditeur n'a pas démarré (pas d'URL écrite).", L"ZENIGH Hub", MB_ICONERROR);
+        if (!quiet) {
+            MessageBoxW(owner, L"L'éditeur n'a pas démarré (pas d'URL écrite).", L"ZENIGH Hub",
+                        MB_ICONERROR);
+        }
         return;
     }
     const std::wstring wideUrl(url.begin(), url.end());
     ShellExecuteW(nullptr, L"open", wideUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    SetWindowTextW(g_status, L"Éditeur ouvert dans le navigateur.");
 }
 
 void CreateProject(HWND owner) {
@@ -176,6 +208,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HWND b4 = CreateWindowW(L"BUTTON", L"Ouvrir l'éditeur", WS_CHILD | WS_VISIBLE, 90, 312, 160, 32, h,
                                (HMENU)ID_OPENEDITOR, nullptr, nullptr);
         for (HWND c : {g_name, g_dir, b1, b2, b3, b4}) SendMessageW(c, WM_SETFONT, (WPARAM)f, TRUE);
+        // Premier lancement : on ouvre directement le moteur (page d'accueil de
+        // l'éditeur, où l'on crée ou reprend un projet). Le formulaire ci-dessous
+        // reste disponible si l'éditeur ne démarre pas.
+        PostMessageW(h, WM_APP + 1, 0, 0);
         return 0;
     }
     case WM_PAINT: {
@@ -197,6 +233,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         }
         }
+        return 0;
+    case WM_APP + 1:            // ouverture automatique de l'éditeur
+        LaunchEditor(h, L"", true);
         return 0;
     case WM_DESTROY: StopEditor(); PostQuitMessage(0); return 0;
     }

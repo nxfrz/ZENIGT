@@ -24,38 +24,45 @@
     <nav class="menu" id="menu">
       <div class="menu-item" data-menu="file"><button>Fichier</button>
         <div class="dropdown">
-          <button data-action="new-entity">Nouvelle entité</button>
-          <button data-action="save">Enregistrer la scène</button>
-          <button data-action="load">Charger une scène</button>
+          <button data-action="save">Enregistrer la scène <kbd>Ctrl+S</kbd></button>
+          <button data-action="reset">Recharger la scène enregistrée</button>
           <hr>
-          <button data-action="reset">Recharger la démo</button>
-          <button data-action="hub">Fermer le projet</button>
+          <button data-action="hub">Retour au Hub</button>
         </div>
       </div>
       <div class="menu-item" data-menu="edit"><button>Édition</button>
         <div class="dropdown">
-          <button data-action="duplicate">Dupliquer la sélection</button>
-          <button data-action="delete">Supprimer la sélection</button>
+          <button data-action="undo">Annuler <kbd>Ctrl+Z</kbd></button>
+          <button data-action="redo">Rétablir <kbd>Ctrl+Y</kbd></button>
           <hr>
-          <button data-action="clear-console">Vider la console</button>
+          <button data-action="duplicate">Dupliquer la sélection <kbd>Ctrl+D</kbd></button>
+          <button data-action="delete">Supprimer la sélection <kbd>Suppr</kbd></button>
         </div>
       </div>
-      <div class="menu-item" data-menu="project"><button>Projet</button>
+      <div class="menu-item" data-menu="create"><button>Création</button>
         <div class="dropdown">
-          <button data-action="save">Sauvegarder</button>
-          <button data-action="hub">Retour au Hub</button>
+          <button data-create="empty">Entité vide</button>
+          <button data-create="cube">Cube</button>
+          <button data-create="sphere">Sphère</button>
+          <button data-create="plane">Plan</button>
+          <button data-create="cylinder">Cylindre</button>
+          <button data-create="cone">Cône</button>
+          <hr>
+          <button data-action="add-light">Lumière</button>
+          <button data-action="add-camera">Caméra</button>
         </div>
       </div>
       <div class="menu-item" data-menu="view"><button>Affichage</button>
         <div class="dropdown">
           <button data-action="toggle-grid">Grille</button>
-          <button data-action="toggle-autorender">Rendu automatique</button>
-          <button data-action="refresh">Rafraîchir le viewport</button>
+          <button data-action="toggle-shadows">Ombres</button>
+          <button data-action="frame">Cadrer la sélection <kbd>F</kbd></button>
+          <button data-action="reset-camera">Réinitialiser la caméra</button>
         </div>
       </div>
       <div class="menu-item" data-menu="help"><button>Aide</button>
         <div class="dropdown">
-          <button data-action="help-physics">Formes et physique</button>
+          <button data-action="help-controls">Contrôles de la vue</button>
           <button data-action="help-script">Scripts ZenScript</button>
         </div>
       </div>
@@ -64,12 +71,14 @@
     <div class="mb-title" id="project-title">—</div>
 
     <div class="mb-play">
-      <button id="btn-play" title="Lancer / mettre en pause la simulation">▶</button>
-      <button id="btn-step" title="Avancer d'une image">⏭</button>
-      <button id="btn-stop" title="Revenir à l'état de la scène">⏹</button>
+      <button id="btn-play" title="Lancer / mettre en pause (Ctrl+P)">▶</button>
+      <button id="btn-step" title="Avancer d’une image">⏭</button>
+      <button id="btn-stop" title="Revenir à l’état édité">⏹</button>
     </div>
 
     <div class="mb-right">
+      <button class="icon-btn" id="btn-undo" title="Annuler (Ctrl+Z)">↶</button>
+      <button class="icon-btn" id="btn-redo" title="Rétablir (Ctrl+Y)">↷</button>
       <button class="icon-btn" id="btn-refresh" title="Rafraîchir">⟳</button>
     </div>
   </header>
@@ -80,21 +89,24 @@
       <button class="tool active" data-tool="select" title="Sélectionner (Q)">⬚</button>
       <button class="tool" data-tool="move" title="Déplacer (W)">✥</button>
       <button class="tool" data-tool="rotate" title="Tourner (E)">⟳</button>
-      <button class="tool" data-tool="scale" title="Mettre à l'échelle (R)">⤢</button>
+      <button class="tool" data-tool="scale" title="Mettre à l’échelle (R)">⤢</button>
     </div>
     <span class="divider"></span>
     <div class="tool-group">
-      <button id="toolbar-add" title="Ajouter une entité">＋ Entité</button>
-      <button id="toolbar-delete" title="Supprimer">🗑</button>
+      <button id="toolbar-add" title="Créer une entité">＋ Entité</button>
+      <button id="toolbar-duplicate" title="Dupliquer (Ctrl+D)">⧉</button>
+      <button id="toolbar-delete" title="Supprimer (Suppr)">🗑</button>
     </div>
     <span class="divider"></span>
     <div class="tool-group">
-      <label class="toggle"><input type="checkbox" id="auto-render" checked> rendu auto</label>
       <label class="toggle"><input type="checkbox" id="show-grid" checked> grille</label>
+      <label class="toggle"><input type="checkbox" id="show-shadows" checked> ombres</label>
+      <label class="toggle"><input type="checkbox" id="snap-mode"> aimant.</label>
     </div>
     <span class="spacer"></span>
     <div class="tool-group">
       <span class="badge-soft" id="scene-name">scène</span>
+      <span class="badge-soft" id="render-mode">—</span>
     </div>
   </div>
 
@@ -102,21 +114,19 @@
   <main class="workspace">
     <aside class="dock dock-left">
       <section class="panel grow">
-        <header class="panel-head"><h2>Scène</h2>
+        <header class="panel-head"><h2>Hiérarchie</h2>
           <div class="panel-actions">
             <button id="btn-add" class="mini" title="Nouvelle entité">＋</button>
             <button id="btn-delete" class="mini danger" title="Supprimer">－</button>
           </div>
         </header>
-        <ul id="entity-list" class="tree"></ul>
+        <ul id="entity-list" class="tree hierarchy"></ul>
       </section>
       <section class="panel files">
-        <header class="panel-head"><h2>Système de fichiers</h2></header>
-        <ul class="tree files-tree">
-          <li class="folder open">▾ Scenes<span class="muted">scène principale</span></li>
-          <li class="folder">▸ Scripts</li>
-          <li class="folder">▸ Assets</li>
-        </ul>
+        <header class="panel-head"><h2>Assets</h2>
+          <div class="panel-actions"><button id="btn-assets" class="mini" title="Rafraîchir">⟳</button></div>
+        </header>
+        <ul id="asset-list" class="tree files-tree"></ul>
       </section>
     </aside>
 
@@ -127,15 +137,15 @@
         <span class="viewport-info" id="viewport-res">—</span>
       </div>
       <div class="viewport-wrap" id="viewport-wrap">
-        <img id="viewport" alt="viewport 3D" draggable="false">
-        <canvas id="grid-overlay" class="grid-overlay"></canvas>
-        <div class="viewport-overlay" id="overlay">rendu…</div>
-        <div class="axis-gizmo" aria-hidden="true">
-          <span class="ax x">X</span><span class="ax y">Y</span><span class="ax z">Z</span>
+        <canvas id="viewport" tabindex="0"></canvas>
+        <img id="viewport-server" alt="rendu serveur" draggable="false" hidden>
+        <div class="viewport-overlay" id="overlay" hidden></div>
+        <div class="viewport-hintbar" id="viewport-hint">
+          Bouton droit : orbiter · Maj+gauche : déplacer la vue · Molette : zoom · F : cadrer
         </div>
       </div>
       <div class="viewport-foot">
-        <span id="viewport-hint">Cliquez une entité dans la Scène pour la modifier.</span>
+        <span id="viewport-status">Prêt</span>
         <span class="spacer"></span>
         <span id="viewport-ms">—</span>
       </div>
@@ -143,45 +153,23 @@
 
     <aside class="dock dock-right">
       <section class="panel grow">
-        <header class="panel-head"><h2>Inspecteur</h2></header>
+        <header class="panel-head">
+          <h2>Inspecteur</h2>
+          <div class="panel-actions">
+            <select id="add-component" class="mini-select" title="Ajouter un composant">
+              <option value="">＋ Composant</option>
+              <option value="mesh">Rendu (maillage)</option>
+              <option value="light">Lumière</option>
+              <option value="camera">Caméra</option>
+              <option value="box">Collider boîte</option>
+              <option value="sphere">Collider sphère</option>
+              <option value="capsule">Collider capsule</option>
+              <option value="body">Corps rigide</option>
+            </select>
+          </div>
+        </header>
         <div id="inspector-empty" class="empty">Aucune sélection</div>
-        <div id="inspector-body" class="inspector-body" hidden>
-          <label class="field"><span>Nom</span><input id="ins-name" type="text" readonly></label>
-
-          <fieldset>
-            <legend>Transform</legend>
-            <div class="vector">
-              <label>Position</label>
-              <div class="vec3">
-                <span class="ax x"></span><input id="px" type="number" step="0.1">
-                <span class="ax y"></span><input id="py" type="number" step="0.1">
-                <span class="ax z"></span><input id="pz" type="number" step="0.1">
-              </div>
-            </div>
-            <div class="vector">
-              <label>Rotation (°)</label>
-              <div class="vec3">
-                <span class="ax x"></span><input id="rx" type="number" step="1">
-                <span class="ax y"></span><input id="ry" type="number" step="1">
-                <span class="ax z"></span><input id="rz" type="number" step="1">
-              </div>
-            </div>
-            <div class="vector">
-              <label>Échelle</label>
-              <div class="vec3">
-                <span class="ax x"></span><input id="sx" type="number" step="0.1">
-                <span class="ax y"></span><input id="sy" type="number" step="0.1">
-                <span class="ax z"></span><input id="sz" type="number" step="0.1">
-              </div>
-            </div>
-            <div class="row-actions">
-              <button id="btn-apply" class="primary small">Appliquer</button>
-              <button id="btn-delete-2" class="danger small">Supprimer</button>
-            </div>
-          </fieldset>
-
-          <div id="ins-meta" class="meta"></div>
-        </div>
+        <div id="inspector-body" class="inspector-body" hidden></div>
       </section>
     </aside>
 
@@ -195,7 +183,6 @@
         <button class="mini" id="btn-clear">Vider</button>
       </header>
 
-      <!-- Onglet Console : expression ponctuelle -->
       <div class="pane" data-pane="console">
         <div class="console-out" id="console-out"></div>
         <div class="console-input" id="console-bar">
@@ -205,7 +192,6 @@
         </div>
       </div>
 
-      <!-- Onglet Script : on développe directement dans l'appli -->
       <div class="pane" data-pane="script" hidden>
         <div class="script-bar">
           <label class="script-name">nom
@@ -230,7 +216,6 @@
         </div>
       </div>
 
-      <!-- Onglet Sortie : journal brut -->
       <div class="pane" data-pane="log" hidden>
         <div class="console-out" id="console-out-2"></div>
       </div>
@@ -240,19 +225,21 @@
   <footer class="statusbar">
     <span id="st-project" class="st">projet —</span>
     <span class="sep"></span>
+    <span id="st-draw" class="st">0 objets</span>
+    <span class="sep"></span>
+    <span id="st-selected" class="st">—</span>
+    <span class="sep"></span>
     <span id="st-fps" class="st">— fps</span>
     <span class="sep"></span>
     <span id="st-frame" class="st">frame 0</span>
     <span class="sep"></span>
-    <span id="st-tris" class="st">— tris</span>
-    <span class="sex"></span>
     <span id="st-contacts" class="st">— contacts</span>
-    <span class="sep"></span>
-    <span id="st-scripts" class="st">— scripts</span>
     <span class="spacer"></span>
     <span class="st muted" id="st-moteur">ZENIGH ENGINE</span>
   </footer>
 
+  <script src="viewmath.js"></script>
+  <script src="viewport.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

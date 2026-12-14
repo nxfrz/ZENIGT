@@ -11,3 +11,9 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      # Géométrie du viewport (projection, sélection au rayon, gizmos) : ces
+      # calculs n'ont pas besoin de navigateur pour être vérifiés.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node tests/web/viewmath.test.mjs

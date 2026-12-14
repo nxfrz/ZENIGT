@@ -1,19 +1,14 @@
-// Éditeur ZENIGH. La scène, la physique et les scripts vivent côté moteur
-// (C++) : cette page ne détient aucun état autoritatif, elle envoie des
-// commandes et réaffiche ce que l'API renvoie.
+// Interface de l'éditeur : hiérarchie, inspecteur par composants, viewport GPU,
+// historique et scripts.
+//
+// Principe : le moteur C++ est la seule source de vérité. Ce fichier envoie des
+// intentions (déplacer, changer une couleur, ajouter un collider) et redessine
+// ce que le moteur renvoie. Aucun état de scène n'est inventé côté navigateur,
+// sinon l'éditeur et le jeu finiraient par diverger.
+'use strict';
 
 const $ = (id) => document.getElementById(id);
 
-let state = null;              // dernier /api/scene
-let project = null;            // dernier /api/project
-let selectedId = null;
-let playing = false;
-let tool = 'select';
-let rendering = false;
-let pendingRender = false;
-let lastRefresh = 0;
-
-// ------------------------------------------------------------------ utilitaires
 async function api(path, body) {
   const options = body === undefined
     ? { method: 'GET' }
@@ -21,325 +16,721 @@ async function api(path, body) {
   const response = await fetch(path, options);
   const text = await response.text();
   let data;
-  try { data = JSON.parse(text); } catch { data = text; }
-  if (!response.ok) throw new Error((data && data.error) || `${path} → HTTP ${response.status}`);
+  try { data = JSON.parse(text); } catch { data = { error: text }; }
+  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
 }
 
-function iconFor(entity) {
-  if (entity.light) return '💡';
-  if (entity.camera) return '🎥';
-  if (entity.mesh) return ['◼', '◯', '▬', '▮', '▲'][entity.mesh.primitive] || '◼';
-  return '◦';
-}
+const state = {
+  scene: null,
+  selected: 0,
+  tool: 'select',
+  playing: false,
+  project: null,
+  history: { undo: 0, redo: 0 },
+  useWebGL: true,
+  snap: false,
+  fps: 0,
+};
 
-const num = (id) => parseFloat($(id).value) || 0;
+let viewport = null;
+let playTimer = null;
+let pendingTransform = null;
+let transformTimer = null;
 
-// ------------------------------------------------------------------ hiérarchie
-function renderTree() {
-  const list = $('entity-list');
-  list.innerHTML = '';
-  for (const entity of state.entities) {
-    const li = document.createElement('li');
-    li.dataset.id = entity.id;
-    if (entity.id === selectedId) li.classList.add('selected');
-
-    const icon = document.createElement('span');
-    icon.className = 'icon';
-    icon.textContent = iconFor(entity);
-
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent = entity.name;
-
-    li.append(icon, name);
-    if (entity.script) {
-      const tag = document.createElement('span');
-      tag.className = 'badge-script';
-      tag.textContent = 'script';
-      li.appendChild(tag);
-    }
-    li.addEventListener('click', () => select(entity.id));
-    list.appendChild(li);
-  }
-}
-
-function select(id) {
-  selectedId = id;
-  renderTree();
-  renderInspector();
-  updateScriptTarget();
-}
-
-// L'onglet Script indique toujours sur quelle entité le code sera attaché.
-function updateScriptTarget() {
-  const label = $('script-target');
-  const entity = state && state.entities.find((e) => e.id === selectedId);
-  if (entity) {
-    label.textContent = `cible : ${entity.name}`;
-    label.classList.add('ok');
-  } else {
-    label.textContent = 'aucune entité sélectionnée';
-    label.classList.remove('ok');
-  }
-}
-
-// ------------------------------------------------------------------ inspecteur
-function renderInspector() {
-  const entity = state?.entities.find((e) => e.id === selectedId);
-  $('inspector-body').hidden = !entity;
-  $('inspector-empty').hidden = !!entity;
-  if (!entity) return;
-
-  $('ins-name').value = entity.name;
-  const p = entity.position || [0, 0, 0];
-  const r = entity.rotation || [0, 0, 0];
-  const s = entity.scale || [1, 1, 1];
-  $('px').value = p[0].toFixed(2); $('py').value = p[1].toFixed(2); $('pz').value = p[2].toFixed(2);
-  $('rx').value = r[0].toFixed(1); $('ry').value = r[1].toFixed(1); $('rz').value = r[2].toFixed(1);
-  $('sx').value = s[0].toFixed(2); $('sy').value = s[1].toFixed(2); $('sz').value = s[2].toFixed(2);
-
-  const parts = [`<div>id <b>${entity.id}</b></div>`];
-  if (entity.mesh) {
-    const kind = ['cube', 'sphère', 'plan', 'cylindre', 'cône'][entity.mesh.primitive] || 'cube';
-    parts.push(`<div>maillage <b>${kind}</b></div>`);
-    parts.push(`<div>rugosité <b>${entity.mesh.roughness.toFixed(2)}</b> · métal <b>${entity.mesh.metallic.toFixed(2)}</b></div>`);
-  }
-  if (entity.light) {
-    parts.push(`<div>lumière <b>${entity.light.type === 1 ? 'ponctuelle' : 'directionnelle'}</b> · ${entity.light.intensity.toFixed(2)}</div>`);
-  }
-  if (entity.camera) parts.push(`<div>caméra <b>${entity.camera.active ? 'active' : 'inactive'}</b></div>`);
-  if (entity.script) parts.push(`<div>script <b>${entity.script}</b></div>`);
-  $('ins-meta').innerHTML = parts.join('');
-}
-
-// ------------------------------------------------------------------ état / stats
-function renderStatus() {
-  const s = state.stats;
-  const fps = s.fps ? s.fps.toFixed(0) : '—';
-  $('st-fps').textContent = `${fps} fps`;
-  $('st-frame').textContent = `frame ${s.frames}`;
-  $('st-tris').textContent = `${(s.triangles / 1000).toFixed(1)}k tris`;
-  $('st-contacts').textContent = `${s.collisions} contacts`;
-  $('st-scripts').textContent = `${s.scripts} scripts` + (s.scriptErrors ? ` · ⚠ ${s.scriptErrors}` : '');
-  $('st-project').textContent = project && project.open ? `projet ${project.name}` : 'projet —';
-  $('project-title').textContent = project && project.open
-    ? `${project.name} — ${state.name}`
-    : `${state.name} (démo)`;
-  $('scene-name').textContent = state.name;
-}
-
-async function refreshScene(force) {
-  const now = performance.now();
-  if (!force && now - lastRefresh < 250 && !playing) return;
-  lastRefresh = now;
-  state = await api('/api/scene');
-  if (selectedId !== null && !state.entities.some((e) => e.id === selectedId)) selectedId = null;
-  renderTree();
-  renderInspector();
-  renderStatus();
-}
-
-// ------------------------------------------------------------------ viewport
-async function renderViewport() {
-  if (rendering) { pendingRender = true; return; }
-  rendering = true;
-  const started = performance.now();
-  try {
-    const dataUrl = await api('/api/viewport');
-    $('viewport').src = dataUrl;
-    const ms = Math.round(performance.now() - started);
-    $('overlay').textContent = `${$('viewport').naturalWidth} × ${$('viewport').naturalHeight} · ${ms} ms`;
-    $('viewport-res').textContent = `${$('viewport').naturalWidth} × ${$('viewport').naturalHeight}`;
-    $('viewport-ms').textContent = `rendu ${ms} ms`;
-  } catch {
-    $('overlay').textContent = 'rendu indisponible';
-  } finally {
-    rendering = false;
-    if (pendingRender && $('auto-render').checked) { pendingRender = false; renderViewport(); }
-  }
-}
-
-function maybeRender() {
-  if ($('auto-render').checked) renderViewport();
-}
-
-// Quadrillage discret par-dessus le rendu : repères de sol, pas une grille 3D.
-function drawGrid() {
-  const canvas = $('grid-overlay');
-  const wrap = $('viewport-wrap');
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(wrap.clientWidth * dpr));
-  canvas.height = Math.max(1, Math.round(wrap.clientHeight * dpr));
-  canvas.style.display = $('show-grid').checked ? 'block' : 'none';
-
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, wrap.clientWidth, wrap.clientHeight);
-  if (!$('show-grid').checked) return;
-
-  const w = wrap.clientWidth, h = wrap.clientHeight;
-  const step = 40;
-  ctx.strokeStyle = 'rgba(120, 150, 200, 0.07)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = (w / 2) % step; x < w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
-  for (let y = (h / 2) % step; y < h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
-  ctx.stroke();
-
-  // Repère central
-  ctx.strokeStyle = 'rgba(139, 124, 240, 0.18)';
-  ctx.beginPath();
-  ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
-  ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
-  ctx.stroke();
-}
-
-// ------------------------------------------------------------------ console
-function log(text, kind) {
+// ------------------------------------------------------------------ journal
+function log(message, kind) {
+  const line = document.createElement('div');
+  line.className = 'log-line' + (kind ? ' ' + kind : '');
+  const stamp = new Date().toLocaleTimeString('fr-FR', { hour12: false });
+  line.textContent = `[${stamp}] ${message}`;
   for (const id of ['console-out', 'console-out-2']) {
     const out = $(id);
     if (!out) continue;
-    const line = document.createElement('div');
-    line.className = 'line' + (kind ? ' ' + kind : '');
-    line.textContent = text;
-    out.appendChild(line);
-    while (out.childElementCount > 400) out.removeChild(out.firstChild);
+    out.appendChild(line.cloneNode(true));
     out.scrollTop = out.scrollHeight;
   }
 }
 
-async function evaluateConsole() {
-  const input = $('console-in');
-  const expression = input.value.trim();
-  if (!expression) return;
-  log('› ' + expression, 'echo');
-  try {
-    const result = await api('/api/eval', { expression });
-    if (result.error) log('  erreur : ' + result.error, 'error');
-    else log('  ' + result.value, 'ok');
-  } catch (err) {
-    log('  erreur réseau : ' + err.message, 'error');
+const entities = () => (state.scene ? state.scene.entities : []);
+const selectedEntity = () => entities().find((e) => e.id === state.selected) || null;
+
+// ------------------------------------------------------------------ scène
+function applyScene(data, options = {}) {
+  state.scene = data;
+  state.history = data.history || { undo: 0, redo: 0 };
+  if (data.project) {
+    state.project = data.project;
+    $('project-title').textContent = data.project.name || '—';
+    $('st-project').textContent = 'projet ' + (data.project.name || '—');
+    document.title = `ZENIGH — ${data.project.name || 'Éditeur'}`;
   }
-  input.value = '';
+  if (state.selected && !entities().some((e) => e.id === state.selected)) {
+    state.selected = 0;
+  }
+  if (!state.selected && options.autoselect !== false) {
+    const first = entities().find((e) => e.mesh) || entities()[0];
+    if (first) state.selected = first.id;
+  }
+  renderAll();
+}
+
+async function refreshScene(options) {
+  applyScene(await api('/api/scene'), options);
+}
+
+// ------------------------------------------------------------------ hiérarchie
+function renderHierarchy() {
+  const list = $('entity-list');
+  list.innerHTML = '';
+  const all = entities();
+  const children = new Map();
+  for (const e of all) {
+    const parent = e.parent && all.some((p) => p.id === e.parent) ? e.parent : 0;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(e);
+  }
+
+  const makeRow = (entity, depth) => {
+    const li = document.createElement('li');
+    li.className = 'entity-row' + (entity.id === state.selected ? ' selected' : '');
+    li.dataset.id = entity.id;
+    li.draggable = true;
+    li.style.paddingLeft = `${6 + depth * 14}px`;
+    li.style.display = 'flex';
+    li.style.alignItems = 'center';
+    li.style.gap = '6px';
+
+    const icon = document.createElement('span');
+    icon.className = 'entity-icon';
+    icon.textContent = entity.light ? '☀' : entity.camera ? '🎥' : entity.mesh ? '▣' : '◇';
+    li.appendChild(icon);
+
+    const name = document.createElement('span');
+    name.className = 'entity-name';
+    name.textContent = entity.name;
+    li.appendChild(name);
+
+    const marks = document.createElement('span');
+    marks.className = 'entity-marks';
+    const tags = [];
+    if (entity.body) tags.push('phys');
+    if (entity.script) tags.push('script');
+    if (entity.light) tags.push(entity.light.type === 1 ? 'point' : 'soleil');
+    marks.textContent = tags.join(' · ');
+    li.appendChild(marks);
+
+    li.addEventListener('click', () => select(entity.id));
+    li.addEventListener('dblclick', () => { if (viewport) viewport.focus(entity.id); });
+    li.addEventListener('dragstart', (ev) => {
+      ev.dataTransfer.setData('text/plain', String(entity.id));
+      ev.dataTransfer.effectAllowed = 'move';
+    });
+    li.addEventListener('dragover', (ev) => { ev.preventDefault(); li.classList.add('drop-target'); });
+    li.addEventListener('dragleave', () => li.classList.remove('drop-target'));
+    li.addEventListener('drop', async (ev) => {
+      ev.preventDefault();
+      li.classList.remove('drop-target');
+      const dragged = Number(ev.dataTransfer.getData('text/plain'));
+      if (!dragged || dragged === entity.id) return;
+      try {
+        // Déposer sur une ligne = devenir son enfant ; sur le fond = racine.
+        applyScene(await api('/api/entity/parent', { id: dragged, parent: entity.id }));
+        log(`« ${name.textContent} » devient parent`);
+      } catch (err) { log('hiérarchie : ' + err.message, 'error'); }
+    });
+
+    list.appendChild(li);
+    for (const child of children.get(entity.id) || []) makeRow(child, depth + 1);
+  };
+
+  for (const root of children.get(0) || []) makeRow(root, 0);
+  if (!all.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Scène vide : créez une entité.';
+    list.appendChild(li);
+  }
+  // (les écouteurs de dépôt sur le fond de liste sont branchés une seule fois
+  // dans boot() : les ajouter à chaque rendu les empilerait)
+}
+
+function select(id) {
+  state.selected = id;
+  if (viewport) viewport.setSelected(id);
+  renderHierarchy();
+  renderInspector();
+  renderStatus();
+  updateScriptTarget();
+}
+
+// ------------------------------------------------------------------ inspecteur
+function field(label, input) {
+  const wrap = document.createElement('label');
+  wrap.className = 'field';
+  const span = document.createElement('span');
+  span.textContent = label;
+  wrap.appendChild(span);
+  wrap.appendChild(input);
+  return wrap;
+}
+
+function numberInput(value, onCommit, step = 0.1) {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.step = String(step);
+  const numeric = Number.isFinite(Number(value)) ? Number(value) : 0;
+  input.value = Number(numeric.toFixed(4));
+  input.addEventListener('change', () => {
+    const v = Number(input.value);
+    if (Number.isFinite(v)) onCommit(v);
+  });
+  return input;
+}
+
+function vec3Row(label, values, onCommit) {
+  const row = document.createElement('div');
+  row.className = 'vector';
+  const title = document.createElement('label');
+  title.textContent = label;
+  row.appendChild(title);
+  const box = document.createElement('div');
+  box.className = 'vec3';
+  const inputs = [];
+  ['x', 'y', 'z'].forEach((axis, i) => {
+    const ax = document.createElement('span');
+    ax.className = 'ax ' + axis;
+    ax.textContent = axis.toUpperCase();
+    box.appendChild(ax);
+    const input = numberInput(values[i], (v) => {
+      const next = inputs.map((el) => Number(el.value));
+      next[i] = v;
+      onCommit(next);
+    });
+    inputs.push(input);
+    box.appendChild(input);
+  });
+  row.appendChild(box);
+  return row;
+}
+
+function colorRow(label, rgb, onCommit) {
+  const row = document.createElement('div');
+  row.className = 'vector';
+  const title = document.createElement('label');
+  title.textContent = label;
+  row.appendChild(title);
+  const box = document.createElement('div');
+  box.className = 'vec3 single';
+  const picker = document.createElement('input');
+  picker.type = 'color';
+  const toHex = (c) => Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0');
+  picker.value = '#' + toHex(rgb[0]) + toHex(rgb[1]) + toHex(rgb[2]);
+  picker.addEventListener('input', () => {
+    const hex = picker.value;
+    onCommit([
+      parseInt(hex.slice(1, 3), 16) / 255,
+      parseInt(hex.slice(3, 5), 16) / 255,
+      parseInt(hex.slice(5, 7), 16) / 255,
+    ]);
+  });
+  box.appendChild(picker);
+  row.appendChild(box);
+  return row;
+}
+
+function sliderRow(label, value, onCommit, min = 0, max = 1) {
+  const row = document.createElement('div');
+  row.className = 'vector';
+  const title = document.createElement('label');
+  title.textContent = label;
+  row.appendChild(title);
+  const box = document.createElement('div');
+  box.className = 'range-box';
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = String(min);
+  range.max = String(max);
+  range.step = '0.01';
+  range.value = String(value);
+  const out = document.createElement('span');
+  out.className = 'range-value';
+  out.textContent = Number(value).toFixed(2);
+  range.addEventListener('input', () => {
+    out.textContent = Number(range.value).toFixed(2);
+    onCommit(Number(range.value));
+  });
+  box.appendChild(range);
+  box.appendChild(out);
+  row.appendChild(box);
+  return row;
+}
+
+function selectRow(label, value, options, onCommit) {
+  const select = document.createElement('select');
+  for (const [val, text] of options) {
+    const option = document.createElement('option');
+    option.value = String(val);
+    option.textContent = text;
+    if (String(val) === String(value)) option.selected = true;
+    select.appendChild(option);
+  }
+  select.addEventListener('change', () => onCommit(select.value));
+  return field(label, select);
+}
+
+function checkRow(label, checked, onCommit) {
+  const wrap = document.createElement('label');
+  wrap.className = 'toggle-row';
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = !!checked;
+  input.addEventListener('change', () => onCommit(input.checked));
+  wrap.appendChild(input);
+  const span = document.createElement('span');
+  span.textContent = label;
+  wrap.appendChild(span);
+  return wrap;
+}
+
+function card(title, options = {}) {
+  const box = document.createElement('section');
+  box.className = 'component';
+  const head = document.createElement('header');
+  const h = document.createElement('h3');
+  h.textContent = title;
+  head.appendChild(h);
+  if (options.onRemove) {
+    const remove = document.createElement('button');
+    remove.className = 'mini danger';
+    remove.title = 'Retirer ce composant';
+    remove.textContent = '−';
+    remove.addEventListener('click', options.onRemove);
+    head.appendChild(remove);
+  }
+  box.appendChild(head);
+  return box;
+}
+
+async function mutate(path, body, note) {
+  try {
+    applyScene(await api(path, body));
+    if (note) log(note);
+  } catch (err) {
+    log('échec : ' + err.message, 'error');
+  }
+}
+
+function updateComponent(entity, type, patch, note) {
+  return mutate('/api/component/update', Object.assign({ id: entity.id, type }, patch), note);
+}
+
+function renderInspector() {
+  const entity = selectedEntity();
+  const body = $('inspector-body');
+  const empty = $('inspector-empty');
+  if (!entity) {
+    body.hidden = true;
+    empty.hidden = false;
+    return;
+  }
+  empty.hidden = true;
+  body.hidden = false;
+  body.innerHTML = '';
+
+  // --- nom ---------------------------------------------------------
+  const nameCard = card('Entité');
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.value = entity.name;
+  nameInput.addEventListener('change', () => {
+    if (nameInput.value.trim()) mutate('/api/entity/rename', { id: entity.id, name: nameInput.value.trim() });
+  });
+  nameCard.appendChild(field('Nom', nameInput));
+  const meta = document.createElement('p');
+  meta.className = 'meta';
+  meta.textContent = `identifiant ${entity.id}`;
+  nameCard.appendChild(meta);
+  body.appendChild(nameCard);
+
+  // --- transform ---------------------------------------------------
+  const transform = card('Transform');
+  const commitTransform = () => {
+    api('/api/entity/transform', {
+      id: entity.id,
+      x: entity.position[0], y: entity.position[1], z: entity.position[2],
+      rx: entity.rotation[0], ry: entity.rotation[1], rz: entity.rotation[2],
+      sx: entity.scale[0], sy: entity.scale[1], sz: entity.scale[2],
+      history: 1,
+    }).then(applyScene).catch((err) => log('transform : ' + err.message, 'error'));
+  };
+  transform.appendChild(vec3Row('Position', entity.position, (v) => { entity.position = v; commitTransform(); }));
+  transform.appendChild(vec3Row('Rotation °', entity.rotation, (v) => { entity.rotation = v; commitTransform(); }));
+  transform.appendChild(vec3Row('Échelle', entity.scale, (v) => { entity.scale = v; commitTransform(); }));
+  body.appendChild(transform);
+
+  // --- rendu -------------------------------------------------------
+  if (entity.mesh) {
+    const m = entity.mesh;
+    const meshCard = card('Rendu', {
+      onRemove: () => mutate('/api/component/remove', { id: entity.id, type: 'mesh' }, 'rendu retiré'),
+    });
+    meshCard.appendChild(selectRow('Forme', m.primitive, [
+      [0, 'Cube'], [1, 'Sphère'], [2, 'Plan'], [3, 'Cylindre'], [4, 'Cône'],
+    ], (v) => updateComponent(entity, 'mesh', { primitive: Number(v) })));
+    meshCard.appendChild(colorRow('Couleur', m.color, (v) => updateComponent(entity, 'mesh', { r: v[0], g: v[1], b: v[2] })));
+    meshCard.appendChild(sliderRow('Rugosité', m.roughness, (v) => updateComponent(entity, 'mesh', { roughness: v })));
+    meshCard.appendChild(sliderRow('Métal', m.metallic, (v) => updateComponent(entity, 'mesh', { metallic: v })));
+    meshCard.appendChild(colorRow('Émission', m.emission, (v) => updateComponent(entity, 'mesh', { er: v[0], eg: v[1], eb: v[2] })));
+    meshCard.appendChild(selectRow('Texture', m.texture || '', [
+      ['', 'Aucune'], ['damier', 'Damier'], ['briques', 'Briques'], ['grille', 'Grille'], ['bois', 'Bois'],
+    ], (v) => updateComponent(entity, 'mesh', { texture: v })));
+    meshCard.appendChild(checkRow('Visible', m.visible, (v) => updateComponent(entity, 'mesh', { visible: v ? 1 : 0 })));
+    body.appendChild(meshCard);
+  }
+
+  // --- lumière -----------------------------------------------------
+  if (entity.light) {
+    const l = entity.light;
+    const lightCard = card('Lumière', {
+      onRemove: () => mutate('/api/component/remove', { id: entity.id, type: 'light' }, 'lumière retirée'),
+    });
+    lightCard.appendChild(selectRow('Type', l.type, [[0, 'Directionnelle'], [1, 'Ponctuelle']],
+      (v) => updateComponent(entity, 'light', { lightType: Number(v) })));
+    lightCard.appendChild(colorRow('Couleur', l.color, (v) => updateComponent(entity, 'light', { r: v[0], g: v[1], b: v[2] })));
+    lightCard.appendChild(sliderRow('Intensité', l.intensity, (v) => updateComponent(entity, 'light', { intensity: v }), 0, 5));
+    if (l.type === 1) {
+      lightCard.appendChild(sliderRow('Portée', l.range, (v) => updateComponent(entity, 'light', { range: v }), 1, 60));
+    } else {
+      lightCard.appendChild(vec3Row('Direction', l.direction, (v) => updateComponent(entity, 'light', { dx: v[0], dy: v[1], dz: v[2] })));
+    }
+    lightCard.appendChild(checkRow('Active', l.enabled, (v) => updateComponent(entity, 'light', { enabled: v ? 1 : 0 })));
+    body.appendChild(lightCard);
+  }
+
+  // --- caméra ------------------------------------------------------
+  if (entity.camera) {
+    const c = entity.camera;
+    const camCard = card('Caméra', {
+      onRemove: () => mutate('/api/component/remove', { id: entity.id, type: 'camera' }, 'caméra retirée'),
+    });
+    camCard.appendChild(sliderRow('Champ de vision', c.fov, (v) => updateComponent(entity, 'camera', { fov: v }), 10, 120));
+    camCard.appendChild(numberInputRow('Plan proche', c.near, (v) => updateComponent(entity, 'camera', { near: v })));
+    camCard.appendChild(numberInputRow('Plan lointain', c.far, (v) => updateComponent(entity, 'camera', { far: v })));
+    camCard.appendChild(checkRow('Active', c.active, (v) => updateComponent(entity, 'camera', { active: v ? 1 : 0 })));
+    body.appendChild(camCard);
+  }
+
+  // --- colliders ---------------------------------------------------
+  const colliders = [
+    ['box', 'Collider boîte', entity.box, () => [
+      vec3Row('Demi-tailles', entity.box.halfExtents, (v) => updateComponent(entity, 'box', { hx: v[0], hy: v[1], hz: v[2] })),
+    ]],
+    ['sphere', 'Collider sphère', entity.sphere, () => [
+      numberInputRow('Rayon', entity.sphere.radius, (v) => updateComponent(entity, 'sphere', { radius: v })),
+    ]],
+    ['capsule', 'Collider capsule', entity.capsule, () => [
+      numberInputRow('Demi-hauteur', entity.capsule.halfHeight, (v) => updateComponent(entity, 'capsule', { halfHeight: v })),
+      numberInputRow('Rayon', entity.capsule.radius, (v) => updateComponent(entity, 'capsule', { radius: v })),
+    ]],
+  ];
+  for (const [type, title, data, build] of colliders) {
+    if (!data) continue;
+    const c = card(title, {
+      onRemove: () => mutate('/api/component/remove', { id: entity.id, type }, title + ' retiré'),
+    });
+    for (const row of build()) c.appendChild(row);
+    c.appendChild(checkRow('Déclencheur (trigger)', data.trigger,
+      (v) => updateComponent(entity, type, { trigger: v ? 1 : 0 })));
+    body.appendChild(c);
+  }
+
+  // --- corps rigide ------------------------------------------------
+  if (entity.body) {
+    const b = entity.body;
+    const rb = card('Corps rigide', {
+      onRemove: () => mutate('/api/component/remove', { id: entity.id, type: 'body' }, 'corps rigide retiré'),
+    });
+    rb.appendChild(numberInputRow('Masse', b.mass, (v) => updateComponent(entity, 'body', { mass: v })));
+    rb.appendChild(sliderRow('Rebond', b.restitution, (v) => updateComponent(entity, 'body', { restitution: v })));
+    rb.appendChild(sliderRow('Frottement', b.friction, (v) => updateComponent(entity, 'body', { friction: v })));
+    rb.appendChild(checkRow('Gravité', b.gravity, (v) => updateComponent(entity, 'body', { gravity: v ? 1 : 0 })));
+    rb.appendChild(checkRow('Statique', b.static, (v) => updateComponent(entity, 'body', { static: v ? 1 : 0 })));
+    rb.appendChild(checkRow('Bloquer la rotation', b.lockRotation,
+      (v) => updateComponent(entity, 'body', { lockRotation: v ? 1 : 0 })));
+    body.appendChild(rb);
+  }
+
+  // --- script ------------------------------------------------------
+  const scriptCard = card('Script');
+  const scriptInfo = document.createElement('p');
+  scriptInfo.className = 'meta';
+  scriptInfo.textContent = entity.script ? `actif : ${entity.script}` : 'aucun script attaché';
+  scriptCard.appendChild(scriptInfo);
+  if (entity.script) {
+    const remove = document.createElement('button');
+    remove.className = 'small danger';
+    remove.textContent = 'Retirer le script';
+    remove.addEventListener('click', () => mutate('/api/component/remove', { id: entity.id, type: 'script' }, 'script retiré'));
+    scriptCard.appendChild(remove);
+  } else {
+    const hint = document.createElement('button');
+    hint.className = 'small ghost';
+    hint.textContent = 'Ouvrir l’onglet Script';
+    hint.addEventListener('click', () => switchTab('script'));
+    scriptCard.appendChild(hint);
+  }
+  body.appendChild(scriptCard);
+}
+
+function numberInputRow(label, value, onCommit) {
+  const row = document.createElement('div');
+  row.className = 'vector';
+  const title = document.createElement('label');
+  title.textContent = label;
+  row.appendChild(title);
+  const box = document.createElement('div');
+  box.className = 'vec3 single';
+  box.appendChild(numberInput(value, onCommit, 0.1));
+  row.appendChild(box);
+  return row;
+}
+
+// ------------------------------------------------------------------ statut
+function renderStatus() {
+  const entity = selectedEntity();
+  $('st-draw').textContent = `${entities().filter((e) => e.mesh).length} objets`;
+  $('st-selected').textContent = entity ? entity.name : '—';
+  if (state.scene) {
+    const s = state.scene.stats || {};
+    $('st-frame').textContent = 'frame ' + (s.frames || 0);
+    $('st-contacts').textContent = (s.collisions || 0) + ' contacts';
+    $('st-fps').textContent = Math.round(state.fps) + ' fps';
+    $('scene-name').textContent = state.scene.name || 'scène';
+  }
+  $('btn-undo').disabled = !state.history.undo;
+  $('btn-redo').disabled = !state.history.redo;
+  const res = viewport ? `${viewport.width}×${viewport.height}` : '—';
+  $('viewport-res').textContent = res + (state.useWebGL ? ' GPU' : ' serveur');
+  $('render-mode').textContent = state.useWebGL ? 'WebGL' : 'rendu serveur';
+}
+
+function renderAll() {
+  renderHierarchy();
+  renderInspector();
+  renderStatus();
+  syncViewport();
+  updateScriptTarget();
+}
+
+function syncViewport() {
+  if (!viewport || !state.scene) return;
+  viewport.setEntities(state.scene.entities);
+  viewport.setSelected(state.selected);
+  viewport.render();
+}
+
+// ------------------------------------------------------------------ viewport
+function showServerRender() {
+  state.useWebGL = false;
+  const canvas = $('viewport');
+  const img = $('viewport-server');
+  canvas.hidden = true;
+  img.hidden = false;
+  if (viewport) viewport = null;
+  log('WebGL indisponible : repli sur le rendu serveur', 'warn');
+  const tick = async () => {
+    try {
+      // Le rendu serveur renvoie un PNG encodé en base64, en text/plain.
+      const response = await fetch('/api/viewport');
+      if (response.ok) {
+        const base64 = await response.text();
+        if (base64) img.src = 'data:image/png;base64,' + base64;
+      }
+    } catch { /* le serveur peut être occupé */ }
+    setTimeout(tick, 250);
+  };
+  tick();
+}
+
+function initViewport() {
+  try {
+    viewport = new window.ViewportGL($('viewport'));
+    viewport.on('pick', (id) => { select(id || state.selected); });
+    viewport.on('focus', (id) => viewport.focus(id));
+    viewport.on('transform', (id, patch) => {
+      const entity = entities().find((e) => e.id === id);
+      if (!entity) return;
+      if (patch.position) entity.position = patch.position;
+      if (patch.rotation) entity.rotation = patch.rotation;
+      if (patch.scale) entity.scale = patch.scale;
+      viewport.render();
+      pendingTransform = { id, entity };
+      if (!transformTimer) {
+        transformTimer = setTimeout(flushTransform, 90);
+      }
+    });
+    viewport.on('dragend', () => {
+      flushTransform(true);
+    });
+    viewport.setTool(state.tool);
+    viewport.snap = state.snap;
+    syncViewport();          // sans ça le viewport resterait vide au démarrage
+    log('viewport : rendu GPU (WebGL) actif', 'ok');
+  } catch (err) {
+    log('WebGL : ' + err.message, 'warn');
+    showServerRender();
+    return;
+  }
+
+  const loop = () => {
+    if (!viewport) return;
+    const now = performance.now();
+    viewport.render();
+    const dt = now - (loop.last || now);
+    loop.last = now;
+    if (dt > 0) {
+      const instant = 1000 / dt;
+      state.fps = state.fps ? state.fps * 0.9 + instant * 0.1 : instant;
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+function flushTransform(commit) {
+  if (transformTimer) { clearTimeout(transformTimer); transformTimer = null; }
+  if (!pendingTransform) return;
+  const { id, entity } = pendingTransform;
+  if (commit) pendingTransform = null;
+  api('/api/entity/transform', {
+    id,
+    x: entity.position[0], y: entity.position[1], z: entity.position[2],
+    rx: entity.rotation[0], ry: entity.rotation[1], rz: entity.rotation[2],
+    sx: entity.scale[0], sy: entity.scale[1], sz: entity.scale[2],
+    history: commit ? 1 : 0,
+  }).then((data) => {
+    if (!commit) return;
+    applyScene(data);
+  }).catch((err) => log('transform : ' + err.message, 'error'));
 }
 
 // ------------------------------------------------------------------ actions
-async function stepOnce(frames) {
-  state = await api('/api/step', { dt: 1 / 60, steps: frames });
-  renderStatus();
-  renderInspector();
-  maybeRender();
-}
+const actions = {
+  async save() {
+    const data = await api('/api/scene/save', {});
+    log('scène enregistrée' + (data.path ? ' : ' + data.path : ''), 'ok');
+  },
+  async reset() {
+    applyScene(await api('/api/scene/reset', {}));
+    log('scène rechargée');
+  },
+  hub() { window.location.href = 'index.html'; },
+  async undo() {
+    try { applyScene(await api('/api/history/undo', {})); log('annulé'); }
+    catch (err) { log('rien à annuler', 'warn'); }
+  },
+  async redo() {
+    try { applyScene(await api('/api/history/redo', {})); log('rétabli'); }
+    catch (err) { log('rien à rétablir', 'warn'); }
+  },
+  async duplicate() {
+    if (!state.selected) return;
+    applyScene(await api('/api/entity/duplicate', { id: state.selected }));
+    log('entité dupliquée');
+  },
+  async delete() {
+    if (!state.selected) return;
+    const entity = selectedEntity();
+    applyScene(await api('/api/entity/remove', { id: state.selected }));
+    log(`« ${entity ? entity.name : ''} » supprimée`);
+    state.selected = 0;
+    renderAll();
+  },
+  async 'add-light'() {
+    const data = await api('/api/entity/add', { name: 'Lumière', primitive: -1 });
+    const created = data.entities[data.entities.length - 1];
+    applyScene(await api('/api/component/add', { id: created.id, type: 'light', lightType: 1 }));
+    select(created.id);
+  },
+  async 'add-camera'() {
+    const data = await api('/api/entity/add', { name: 'Caméra', primitive: -1 });
+    const created = data.entities[data.entities.length - 1];
+    applyScene(await api('/api/component/add', { id: created.id, type: 'camera' }));
+    select(created.id);
+  },
+  'toggle-grid'() {
+    $('show-grid').checked = !$('show-grid').checked;
+    if (viewport) viewport.setGrid($('show-grid').checked);
+  },
+  'toggle-shadows'() {
+    $('show-shadows').checked = !$('show-shadows').checked;
+    if (viewport) viewport.setShadows($('show-shadows').checked);
+  },
+  frame() { if (viewport && state.selected) viewport.focus(state.selected); },
+  'reset-camera'() {
+    if (!viewport) return;
+    viewport.camera = { target: { x: 0, y: 1, z: 0 }, yaw: 35, pitch: 22, distance: 14 };
+  },
+  'clear-console'() {
+    for (const id of ['console-out', 'console-out-2']) $(id).innerHTML = '';
+  },
+  'help-controls'() {
+    log('vue : bouton droit = orbiter, Maj+gauche = déplacer, molette = zoom, F = cadrer, Q/W/E/R = outils', 'info');
+  },
+  'help-script'() {
+    log('script : onglet Script, vérifier puis attacher. API : setPosition, setRotation, setScale, dt, time', 'info');
+  },
+};
 
-function setPlaying(on) {
-  playing = on;
-  $('btn-play').classList.toggle('active', on);
-  $('btn-play').textContent = on ? '❚❚' : '▶';
-  if (on) log('simulation démarrée', 'ok');
-}
-
-async function addEntity() {
-  const name = prompt('Nom de la nouvelle entité', 'Entité');
-  if (!name) return;
-  state = await api('/api/entity/add', { name, primitive: 0 });
-  await refreshScene(true);
-  maybeRender();
-  log(`entité créée : ${name}`);
-}
-
-async function deleteSelected() {
-  if (selectedId === null) return;
-  const entity = state.entities.find((e) => e.id === selectedId);
-  if (!confirm(`Supprimer « ${entity ? entity.name : selectedId} » ?`)) return;
-  state = await api('/api/entity/remove', { id: selectedId });
-  log(`entité supprimée : ${entity ? entity.name : selectedId}`);
-  selectedId = null;
-  renderTree();
-  renderInspector();
-  maybeRender();
-}
-
-async function duplicateSelected() {
-  if (selectedId === null) return;
-  const entity = state.entities.find((e) => e.id === selectedId);
-  if (!entity) return;
-  const created = await api('/api/entity/add', { name: `${entity.name} (copie)`, primitive: entity.mesh ? entity.mesh.primitive : 0 });
-  const newId = created.entities[created.entities.length - 1].id;
-  await api('/api/entity/transform', {
-    id: newId,
-    x: entity.position[0] + 1.2, y: entity.position[1], z: entity.position[2],
-    rx: entity.rotation[0], ry: entity.rotation[1], rz: entity.rotation[2],
-    sx: entity.scale[0], sy: entity.scale[1], sz: entity.scale[2],
-  });
-  state = await api('/api/scene');
-  select(newId);
-  maybeRender();
-  log(`dupliqué : ${entity.name}`);
-}
-
-async function applyTransform() {
-  if (selectedId === null) return;
-  await api('/api/entity/transform', {
-    id: selectedId,
-    x: num('px'), y: num('py'), z: num('pz'),
-    rx: num('rx'), ry: num('ry'), rz: num('rz'),
-    sx: num('sx') || 1, sy: num('sy') || 1, sz: num('sz') || 1,
-  });
-  await refreshScene(true);
-  maybeRender();
-  log('transform appliqué');
-}
-
-async function saveScene() {
-  const suggested = project && project.open ? `${project.directory}/Scenes/Main.zscene` : 'scenes/sauvegarde.zscene';
-  const path = prompt('Chemin du fichier .zscene', suggested);
-  if (!path) return;
-  const result = await api('/api/scene/save', { path });
-  log(result.ok ? `scène enregistrée : ${path}` : `échec : ${path}`, result.ok ? 'ok' : 'error');
-}
-
-async function loadScene() {
-  const path = prompt('Chemin du fichier .zscene à charger');
-  if (!path) return;
-  state = await api('/api/scene/load', { path });
-  selectedId = null;
-  renderTree(); renderInspector(); renderStatus();
-  maybeRender();
-  log(`scène chargée : ${path}`);
-}
-
-async function resetScene() {
-  state = await api('/api/scene/reset', {});
-  selectedId = null;
-  setPlaying(false);
-  renderTree(); renderInspector(); renderStatus();
-  maybeRender();
-  log('scène rechargée');
-}
-
-// ------------------------------------------------------------------ menus
 function closeMenus() {
   for (const item of document.querySelectorAll('.menu-item.open')) item.classList.remove('open');
 }
 
-const actions = {
-  'new-entity': addEntity,
-  'duplicate': duplicateSelected,
-  'delete': () => deleteSelected(),
-  'save': saveScene,
-  'load': loadScene,
-  'reset': resetScene,
-  'clear-console': () => { $('console-out').innerHTML = ''; },
-  'refresh': () => { refreshScene(true); renderViewport(); },
-  'toggle-grid': () => { $('show-grid').checked = !$('show-grid').checked; drawGrid(); },
-  'toggle-autorender': () => { $('auto-render').checked = !$('auto-render').checked; },
-  'hub': () => { window.location.href = 'index.html'; },
-  'help-physics': () => log('Formes : cube, sphère, plan, cylindre, cône. Physique : boîte/sphère/capsule, piles multi-points, joints distance et ressort.', 'ok'),
-  'help-script': () => log('ZenScript : onCollisionEnter/Stay/Exit, 35 natifs, isKeyDown. Essayez dans la console : 2+2, sin(0.5), random().', 'ok'),
-};
+async function createEntity(kind) {
+  const primitives = { cube: 0, sphere: 1, plane: 2, cylinder: 3, cone: 4 };
+  const name = { empty: 'Entité', cube: 'Cube', sphere: 'Sphère', plane: 'Plan', cylinder: 'Cylindre', cone: 'Cône' }[kind];
+  const primitive = kind in primitives ? primitives[kind] : -1;
+  try {
+    const data = await api('/api/entity/add', { name, primitive });
+    const created = data.entities[data.entities.length - 1];
+    applyScene(data);
+    select(created.id);
+    log(`« ${name} » créée`);
+  } catch (err) { log('création : ' + err.message, 'error'); }
+}
 
-// ------------------------------------------------------------------ script
+// ------------------------------------------------------------------ lecture
+function setPlaying(playing) {
+  state.playing = playing;
+  $('btn-play').textContent = playing ? '⏸' : '▶';
+  $('btn-play').classList.toggle('active', playing);
+  if (playing) {
+    // On fige l'état édité : arrêter la lecture y reviendra exactement.
+    api('/api/history/push', {}).catch(() => {});
+    playTimer = setInterval(async () => {
+      try {
+        const data = await api('/api/step', { steps: 2, dt: 0.0166667 });
+        if (data && data.entities) {
+          // 30 fois par seconde : on ne redessine que ce qui bouge. Reconstruire
+          // l'inspecteur à ce rythme rendrait les champs inutilisables.
+          state.scene = data;
+          state.history = data.history || state.history;
+          syncViewport();
+          renderStatus();
+        }
+      } catch (err) {
+        log('simulation : ' + err.message, 'error');
+        setPlaying(false);
+      }
+    }, 33);
+  } else if (playTimer) {
+    clearInterval(playTimer);
+    playTimer = null;
+  }
+}
+
+// ------------------------------------------------------------------ scripts
 const SCRIPT_EXAMPLE = `// Tourne la cible autour de l'axe Y.
 let spin = 0;
 function update(dt) {
@@ -403,22 +794,21 @@ async function checkScript() {
 }
 
 async function attachScript() {
-  if (selectedId === null) {
+  if (!state.selected) {
     setScriptState('sélectionnez une entité', 'bad');
     return;
   }
   if (!(await checkScript())) return;
   try {
     const result = await api('/api/script/attach', {
-      id: selectedId,
+      id: state.selected,
       source: $('script-source').value,
     });
     if (result.ok) {
       setScriptState('script actif', 'ok');
-      const entity = state.entities.find((e) => e.id === selectedId);
-      log(`script attaché à « ${entity ? entity.name : selectedId} »`, 'ok');
-      await refreshScene(true);
-      maybeRender();
+      const entity = selectedEntity();
+      log(`script attaché à « ${entity ? entity.name : state.selected} »`, 'ok');
+      await refreshScene();
     } else {
       setScriptState('attachement refusé', 'bad');
       showDiagnostics([{ line: 0, column: 0, message: result.error || 'erreur' }]);
@@ -435,6 +825,7 @@ async function saveScript() {
     const result = await api('/api/script/save', { source: $('script-source').value, name });
     log(`script enregistré : ${result.path}`, 'ok');
     setScriptState('enregistré dans le projet', 'ok');
+    loadAssets();
   } catch (err) {
     setScriptState('enregistrement impossible', 'bad');
     log('erreur : ' + err.message + ' (un projet doit être ouvert)', 'error');
@@ -457,17 +848,90 @@ function switchTab(name) {
   if (name === 'script') updateGutter();
 }
 
+function updateScriptTarget() {
+  const entity = selectedEntity();
+  $('script-target').textContent = entity ? `cible : ${entity.name}` : 'aucune entité sélectionnée';
+}
+
+// ------------------------------------------------------------------ assets
+async function loadAssets() {
+  const list = $('asset-list');
+  try {
+    const data = await api('/api/assets');
+    list.innerHTML = '';
+    if (!data.files.length) {
+      const li = document.createElement('li');
+      li.className = 'empty';
+      li.textContent = state.project ? 'Aucun fichier dans le projet.' : 'Ouvrez un projet pour voir ses fichiers.';
+      list.appendChild(li);
+      return;
+    }
+    const sorted = data.files.slice().sort((a, b) => a.path.localeCompare(b.path));
+    for (const file of sorted) {
+      const li = document.createElement('li');
+      li.className = 'asset-row';
+      const ext = (file.ext || '').toLowerCase();
+      const icon = ext === '.zs' ? '⌨' : ext === '.zscene' ? '▤' : ['.png', '.jpg', '.bmp'].includes(ext) ? '🖼' : '📄';
+      li.innerHTML = `<span class="asset-icon">${icon}</span>` +
+                     `<span class="asset-name"></span><span class="asset-size"></span>`;
+      li.querySelector('.asset-name').textContent = file.path;
+      li.querySelector('.asset-size').textContent = file.size > 1024
+        ? Math.round(file.size / 1024) + ' ko' : file.size + ' o';
+      li.title = file.path;
+      list.appendChild(li);
+    }
+  } catch (err) {
+    list.innerHTML = '';
+    const li = document.createElement('li');
+    li.className = 'empty bad';
+    li.textContent = 'Assets indisponibles : ' + err.message;
+    list.appendChild(li);
+  }
+}
+
+// ------------------------------------------------------------------ clavier
+function bindKeys() {
+  document.addEventListener('keydown', (ev) => {
+    const typing = ev.target.matches('input, textarea, select');
+    const ctrl = ev.ctrlKey || ev.metaKey;
+
+    if (ctrl && ev.key.toLowerCase() === 'z' && !typing) { ev.preventDefault(); actions.undo(); return; }
+    if (ctrl && (ev.key.toLowerCase() === 'y') && !typing) { ev.preventDefault(); actions.redo(); return; }
+    if (ctrl && ev.key.toLowerCase() === 'd') { ev.preventDefault(); actions.duplicate(); return; }
+    if (ctrl && ev.key.toLowerCase() === 's') { ev.preventDefault(); actions.save(); return; }
+    if (ctrl && ev.key.toLowerCase() === 'p') { ev.preventDefault(); setPlaying(!state.playing); return; }
+    if (typing) {
+      if (ev.key === 'Enter' && ctrl && $('script-source') === document.activeElement) {
+        ev.preventDefault();
+        checkScript();
+      }
+      return;
+    }
+
+    switch (ev.key.toLowerCase()) {
+      case 'q': setTool('select'); break;
+      case 'w': setTool('move'); break;
+      case 'e': setTool('rotate'); break;
+      case 'r': setTool('scale'); break;
+      case 'f': actions.frame(); break;
+      case 'delete':
+      case 'backspace': actions.delete(); break;
+      case 'escape': select(0); break;
+      default: break;
+    }
+  });
+}
+
+function setTool(tool) {
+  state.tool = tool;
+  for (const button of document.querySelectorAll('.tool')) {
+    button.classList.toggle('active', button.dataset.tool === tool);
+  }
+  if (viewport) viewport.setTool(tool);
+}
+
 // ------------------------------------------------------------------ démarrage
 async function boot() {
-  state = await api('/api/scene');
-  try { project = await api('/api/project'); } catch { project = null; }
-
-  renderTree();
-  renderInspector();
-  renderStatus();
-  drawGrid();
-  renderViewport();
-
   // Menus
   for (const item of document.querySelectorAll('.menu-item')) {
     item.querySelector('button').addEventListener('click', (event) => {
@@ -478,6 +942,7 @@ async function boot() {
     });
   }
   document.addEventListener('click', closeMenus);
+
   for (const button of document.querySelectorAll('[data-action]')) {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -486,108 +951,128 @@ async function boot() {
       if (fn) Promise.resolve(fn()).catch((err) => log('erreur : ' + err.message, 'error'));
     });
   }
-
-  // Outils
-  for (const button of document.querySelectorAll('.tool')) {
-    button.addEventListener('click', () => {
-      tool = button.dataset.tool;
-      for (const other of document.querySelectorAll('.tool')) other.classList.toggle('active', other === button);
+  for (const button of document.querySelectorAll('[data-create]')) {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeMenus();
+      createEntity(button.dataset.create);
     });
   }
 
-  // Barre de lecture
-  $('btn-play').addEventListener('click', () => setPlaying(!playing));
-  $('btn-step').addEventListener('click', () => stepOnce(1));
-  $('btn-stop').addEventListener('click', resetScene);
-  $('btn-refresh').addEventListener('click', () => { refreshScene(true); renderViewport(); });
+  // Outils
+  for (const button of document.querySelectorAll('.tool')) {
+    button.addEventListener('click', () => setTool(button.dataset.tool));
+  }
+  $('show-grid').addEventListener('change', () => viewport && viewport.setGrid($('show-grid').checked));
+  $('show-shadows').addEventListener('change', () => viewport && viewport.setShadows($('show-shadows').checked));
+  state.snap = $('snap-mode').checked;
+  $('snap-mode').addEventListener('change', () => {
+    state.snap = $('snap-mode').checked;
+    if (viewport) viewport.snap = state.snap;
+  });
 
-  // Édition
-  $('btn-add').addEventListener('click', addEntity);
-  $('toolbar-add').addEventListener('click', addEntity);
-  $('btn-delete').addEventListener('click', deleteSelected);
-  $('toolbar-delete').addEventListener('click', deleteSelected);
-  $('btn-delete-2').addEventListener('click', deleteSelected);
-  $('btn-apply').addEventListener('click', applyTransform);
+  // Hiérarchie / création
+  $('toolbar-add').addEventListener('click', () => createEntity('cube'));
+  $('btn-add').addEventListener('click', () => createEntity('cube'));
+  $('toolbar-duplicate').addEventListener('click', () => actions.duplicate());
+  $('toolbar-delete').addEventListener('click', () => actions.delete());
+  $('btn-delete').addEventListener('click', () => actions.delete());
+  $('btn-undo').addEventListener('click', () => actions.undo());
+  $('btn-redo').addEventListener('click', () => actions.redo());
+  $('btn-refresh').addEventListener('click', () => refreshScene().catch((e) => log(e.message, 'error')));
 
-  // Console
-  $('btn-eval').addEventListener('click', evaluateConsole);
-  $('console-in').addEventListener('keydown', (e) => { if (e.key === 'Enter') evaluateConsole(); });
-  $('btn-clear').addEventListener('click', () => { $('console-out').innerHTML = ''; });
+  // Ajout de composant
+  $('add-component').addEventListener('change', async (ev) => {
+    const type = ev.target.value;
+    ev.target.value = '';
+    if (!type || !state.selected) return;
+    const body = { id: state.selected, type };
+    if (type === 'light') body.lightType = 1;
+    if (type === 'mesh') body.primitive = 0;
+    mutate('/api/component/add', body, 'composant ajouté');
+  });
 
-  // Onglets du dock bas : Console, Script, Sortie
+  // Onglets et console
   for (const tab of document.querySelectorAll('.tab-btn')) {
     tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   }
-
-  // Éditeur de script
+  $('btn-clear').addEventListener('click', () => actions['clear-console']());
   $('btn-check').addEventListener('click', checkScript);
   $('btn-attach').addEventListener('click', attachScript);
   $('btn-save-script').addEventListener('click', saveScript);
   $('btn-example').addEventListener('click', insertScriptExample);
-  const source = $('script-source');
-  source.addEventListener('input', () => { updateGutter(); setScriptState(''); });
-  source.addEventListener('scroll', () => { $('script-gutter').scrollTop = source.scrollTop; });
-  source.addEventListener('keydown', (event) => {
-    // Tab insère une indentation au lieu de quitter le champ.
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      const start = source.selectionStart;
-      const end = source.selectionEnd;
-      source.value = source.value.slice(0, start) + '    ' + source.value.slice(end);
-      source.selectionStart = source.selectionEnd = start + 4;
+  $('script-source').addEventListener('input', updateGutter);
+  $('script-source').addEventListener('scroll', () => {
+    $('script-gutter').scrollTop = $('script-source').scrollTop;
+  });
+  $('script-source').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      const el = ev.target;
+      const start = el.selectionStart;
+      el.value = el.value.slice(0, start) + '    ' + el.value.slice(el.selectionEnd);
+      el.selectionStart = el.selectionEnd = start + 4;
       updateGutter();
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      checkScript();
     }
   });
-  updateGutter();
 
-  $('auto-render').addEventListener('change', maybeRender);
-  $('show-grid').addEventListener('change', drawGrid);
-  window.addEventListener('resize', drawGrid);
+  const runEval = async () => {
+    const input = $('console-in');
+    const source = input.value.trim();
+    if (!source) return;
+    try {
+      const result = await api('/api/eval', { source });
+      log('› ' + source, 'info');
+      log(String(result.value), 'ok');
+    } catch (err) {
+      log('› ' + source, 'info');
+      log(err.message, 'error');
+    }
+    input.value = '';
+  };
+  $('btn-eval').addEventListener('click', runEval);
+  $('console-in').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') runEval(); });
 
-  // Raccourcis clavier (hors champ de saisie)
-  window.addEventListener('keydown', (event) => {
-    const tag = (event.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea') return;
-    if (event.key === 'Delete' || event.key === 'Backspace') deleteSelected();
-    else if (event.key === 'q' || event.key === 'Q') $('tools').querySelector('[data-tool="select"]').click();
-    else if (event.key === 'w' || event.key === 'W') $('tools').querySelector('[data-tool="move"]').click();
-    else if (event.key === 'e' || event.key === 'E') $('tools').querySelector('[data-tool="rotate"]').click();
-    else if (event.key === 'r' || event.key === 'R') $('tools').querySelector('[data-tool="scale"]').click();
-    else if (event.code === 'Space') { event.preventDefault(); setPlaying(!playing); }
+  // Lecture
+  $('btn-play').addEventListener('click', () => setPlaying(!state.playing));
+  $('btn-stop').addEventListener('click', async () => {
+    setPlaying(false);
+    try { applyScene(await api('/api/history/undo', {})); log('retour à l’état édité'); }
+    catch (err) { log(err.message, 'error'); }
+  });
+  $('btn-step').addEventListener('click', async () => {
+    try { applyScene(await api('/api/step', { steps: 1, dt: 0.0166667 }), { autoselect: false }); }
+    catch (err) { log(err.message, 'error'); }
   });
 
-  // Boucle : simulation et rafraîchissement.
-  let last = performance.now();
-  let accumulator = 0;
-  function frame(now) {
-    const dt = Math.min(0.25, (now - last) / 1000);
-    last = now;
-    if (playing) {
-      accumulator += dt;
-      // On avance par paquets de 4 pas pour éviter d'écraser le serveur.
-      if (accumulator > 1 / 30) {
-        accumulator = 0;
-        stepOnce(2).catch(() => setPlaying(false));
-      }
-    }
-    requestAnimationFrame(frame);
+  $('btn-assets').addEventListener('click', loadAssets);
+  const hierarchy = $('entity-list');
+  hierarchy.addEventListener('dragover', (ev) => ev.preventDefault());
+  hierarchy.addEventListener('drop', async (ev) => {
+    if (ev.target.closest('.entity-row')) return;   // déjà traité par la ligne
+    ev.preventDefault();
+    const dragged = Number(ev.dataTransfer.getData('text/plain'));
+    if (!dragged) return;
+    try {
+      applyScene(await api('/api/entity/parent', { id: dragged, parent: 0 }));
+      log('entité replacée à la racine');
+    } catch (err) { log('hiérarchie : ' + err.message, 'error'); }
+  });
+  bindKeys();
+
+  // Premier chargement
+  try {
+    const data = await api('/api/scene');
+    applyScene(data);
+  } catch (err) {
+    log('scène indisponible : ' + err.message, 'error');
   }
-  requestAnimationFrame(frame);
-
-  setInterval(() => { if (!document.hidden) refreshScene(false).catch(() => {}); }, 300);
-  setInterval(() => {
-    if ($('auto-render').checked && !document.hidden) renderViewport();
-  }, 1400);
-
-  log('console prête. Essayez : 2 + 2   |   sin(1)   |   random()');
-  if (project && project.open) log(`projet ouvert : ${project.name} (${project.directory})`, 'ok');
+  try { state.project = await api('/api/project'); } catch { /* pas de projet */ }
+  initViewport();
+  loadAssets();
+  updateGutter();
+  log('éditeur prêt — Q/W/E/R pour les outils, clic droit pour orbiter', 'info');
 }
 
-boot().catch((err) => {
-  document.body.innerHTML =
-    `<pre style="padding:24px;color:#ff5d6c;font-family:monospace">Éditeur indisponible : ${err.message}\n\n` +
-    `Le moteur doit servir cette page. Lancez :\n  zenigh_editor_web --port 8080</pre>`;
-});
+window.addEventListener('resize', () => { if (viewport) viewport.render(); });
+boot();

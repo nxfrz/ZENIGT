@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <atomic>
 #include <string>
 #include <thread>
@@ -383,6 +384,142 @@ static void TestConcurrentProjectAccess() {
     fs::remove_all(root, ec);
 }
 
+// Édition par composants : ajout, réglage, retrait, et retour arrière.
+// C'est le cœur de l'inspecteur : si ces routes se désynchronisent de la scène,
+// l'interface affiche un état qui n'existe pas côté moteur.
+static void TestComponentEditingAndHistory() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_components";
+    fs::remove_all(root, ec);
+
+    editorweb::EditorServer server;
+    server.InitForTests();
+    const fs::path project = root / "Composants";
+    const HttpServer::Response created = server.HandleApi(
+        "POST", "/api/project/create",
+        "{\"name\":\"Composants\",\"directory\":\"" + project.generic_string() + "\"}");
+    CHECK(created.status == 200);
+
+    // Une entité vide (primitive -1) ne doit pas recevoir de rendu.
+    const HttpServer::Response added = server.HandleApi(
+        "POST", "/api/entity/add", "{\"name\":\"Spot\",\"primitive\":-1}");
+    CHECK(Contains(added.body, "Spot"));
+    const int id = static_cast<int>(server.Runtime().GetScene().Entities().back().index);
+    CHECK(!server.Runtime().GetScene().GetWorld().Has<MeshRendererComponent>(
+        server.Runtime().GetScene().Entities().back()));
+
+    // Ajout d'une lumière, puis réglage de ses paramètres.
+    const HttpServer::Response light = server.HandleApi(
+        "POST", "/api/component/add", "{\"id\":" + std::to_string(id) + ",\"type\":\"light\",\"lightType\":1}");
+    CHECK(light.status == 200);
+    const HttpServer::Response tuned = server.HandleApi(
+        "POST", "/api/component/update",
+        "{\"id\":" + std::to_string(id) +
+            ",\"type\":\"light\",\"intensity\":3.5,\"range\":25,\"r\":1,\"g\":0.5,\"b\":0.2}");
+    CHECK(tuned.status == 200);
+    CHECK(Contains(tuned.body, "\"intensity\":3.5"));
+    CHECK(Contains(tuned.body, "\"range\":25"));
+
+    // Un composant absent est refusé sans consommer d'historique.
+    const std::size_t before = server.UndoDepth();
+    const HttpServer::Response refused = server.HandleApi(
+        "POST", "/api/component/remove", "{\"id\":" + std::to_string(id) + ",\"type\":\"body\"}");
+    CHECK(refused.status == 400);
+    CHECK(server.UndoDepth() == before);
+
+    // Retrait réel, puis annulation : la lumière revient avec ses réglages.
+    const EntityId target = server.Runtime().GetScene().Entities().back();
+    const HttpServer::Response removed = server.HandleApi(
+        "POST", "/api/component/remove", "{\"id\":" + std::to_string(id) + ",\"type\":\"light\"}");
+    CHECK(removed.status == 200);
+    // On vérifie la composante sur l'entité visée : la scène de démo contient
+    // déjà un soleil, donc chercher « light » dans tout le JSON ne prouverait rien.
+    CHECK(!server.Runtime().GetScene().GetWorld().Has<LightComponent>(target));
+    const HttpServer::Response undone = server.HandleApi("POST", "/api/history/undo", "");
+    CHECK(undone.status == 200);
+    CHECK(Contains(undone.body, "\"intensity\":3.5"));
+
+    fs::remove_all(root, ec);
+}
+
+// La texture d'un matériau doit survivre à l'enregistrement, et une scène
+// enregistrée avant l'ajout des textures (13 colonnes) doit rester lisible.
+static void TestTexturePersistence() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_texture";
+    fs::remove_all(root, ec);
+
+    editorweb::EditorServer server;
+    server.InitForTests();
+    const fs::path project = root / "Textures";
+    CHECK(server.HandleApi("POST", "/api/project/create",
+                           "{\"name\":\"Textures\",\"directory\":\"" + project.generic_string() + "\"}")
+              .status == 200);
+
+    Scene& scene = server.Runtime().GetScene();
+    const EntityId cube = scene.Entities().back();
+    CHECK(server.HandleApi("POST", "/api/component/update",
+                           "{\"id\":" + std::to_string(cube.index) +
+                               ",\"type\":\"mesh\",\"texture\":\"briques\"}")
+              .status == 200);
+
+    // Enregistrement dans la scène principale du projet (chemin implicite).
+    const HttpServer::Response saved = server.HandleApi("POST", "/api/scene/save", "{}");
+    CHECK(saved.status == 200);
+
+    const HttpServer::Response loaded = server.HandleApi("POST", "/api/scene/load", "{}");
+    CHECK(Contains(loaded.body, "briques"));
+
+    // Compatibilité : une scène de 13 colonnes (sans texture) se charge encore.
+    const fs::path legacy = root / "legacy.zscene";
+    {
+        std::ofstream out(legacy, std::ios::binary | std::ios::trunc);
+        out << "ZENIGH_SCENE\t2\tAncienne\n";
+        out << "E\t1\tCube\t0\t0\t0\t0\t0\t0\t0\t1\t1\t1\n";
+        out << "M\t1\t0\t0.8\t0.8\t0.8\t0.5\t0\t0\t0\t0\t1\t\t\n";
+    }
+    const HttpServer::Response legacyLoad =
+        server.HandleApi("POST", "/api/scene/load", "{\"path\":\"" + legacy.generic_string() + "\"}");
+    CHECK(Contains(legacyLoad.body, "Cube"));
+
+    fs::remove_all(root, ec);
+}
+
+// Duplication et hiérarchie : les identifiants doivent rester cohérents pour
+// que la sélection de l'interface continue de désigner la bonne entité.
+static void TestDuplicateAndHierarchy() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    editorweb::EditorServer server;
+    server.InitForTests();
+
+    const std::size_t before = server.Runtime().GetScene().Entities().size();
+    const HttpServer::Response duplicated = server.HandleApi(
+        "POST", "/api/entity/duplicate",
+        "{\"id\":" + std::to_string(server.Runtime().GetScene().Entities().back().index) + "}");
+    CHECK(duplicated.status == 200);
+    CHECK(server.Runtime().GetScene().Entities().size() == before + 1);
+
+    const EntityId child = server.Runtime().GetScene().Entities().back();
+    const EntityId parent = server.Runtime().GetScene().Entities().front();
+    CHECK(server.HandleApi("POST", "/api/entity/parent",
+                           "{\"id\":" + std::to_string(child.index) +
+                               ",\"parent\":" + std::to_string(parent.index) + "}")
+              .status == 200);
+    const auto* link = server.Runtime().GetScene().GetWorld().Get<ParentComponent>(child);
+    CHECK(link != nullptr);
+    if (link) CHECK(link->parent.index == parent.index);
+
+    // Rétablir le détachement.
+    CHECK(server.HandleApi("POST", "/api/entity/parent",
+                           "{\"id\":" + std::to_string(child.index) + ",\"parent\":0}")
+              .status == 200);
+
+    fs::remove_all(ec ? fs::path() : fs::path(), ec);
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -395,5 +532,8 @@ int main() {
     TestJsonFieldEscapes();
     TestScriptAuthoring();
     TestConcurrentProjectAccess();
+    TestComponentEditingAndHistory();
+    TestTexturePersistence();
+    TestDuplicateAndHierarchy();
     return testutil::Finish("EditorTests");
 }

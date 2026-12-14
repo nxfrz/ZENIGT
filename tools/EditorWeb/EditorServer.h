@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -59,6 +60,16 @@ public:
     // Nombre de requêtes reçues depuis le démarrage.
     std::uint64_t RequestCount() const;
 
+    // Historique d'édition. Chaque opération enregistre un instantané de la
+    // scène avant de la modifier : annuler revient à recharger l'instantané
+    // précédent. Simple et fiable, y compris pour les opérations qui touchent
+    // plusieurs composants à la fois.
+    void PushUndo();
+    bool Undo();
+    bool Redo();
+    std::size_t UndoDepth() const { return m_undo.size(); }
+    std::size_t RedoDepth() const { return m_redo.size(); }
+
 private:
     void RegisterRoutes();
     // Construit le JSON complet de l'état de l'éditeur.
@@ -77,6 +88,13 @@ private:
     // (corruption mémoire, plantage du processus, page « connexion échouée »).
     // Récursif : Start() ouvre un projet en tenant déjà le verrou.
     mutable std::recursive_mutex m_runtimeLock;
+    std::string SnapshotDir();
+    void TrimHistory(std::deque<std::string>& stack);
+    std::deque<std::string> m_undo;
+    std::deque<std::string> m_redo;
+    std::string m_snapshotDir;
+    std::uint64_t m_snapshotSeq = 0;
+
     std::unique_ptr<GameRuntime> m_runtime;
     std::unique_ptr<HttpServer> m_http;
     std::unique_ptr<Project> m_project;

@@ -460,3 +460,164 @@ legend {
   .dock-left, .dock-right { display: none; }
   .dock-bottom { grid-row: 2; }
 }
+
+/* ------------------------------------------------------------------ 0.3
+   Viewport GPU, hiérarchie arborescente et inspecteur par composants.
+   Le viewport est un canvas : il doit occuper toute la zone et rester net.
+   ------------------------------------------------------------------ */
+#viewport {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  background: #0d0f14;
+}
+#viewport[hidden] { display: none; }
+#viewport-server {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #0d0f14;
+}
+#viewport-server[hidden] { display: none; }
+
+.viewport-hintbar {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(12, 14, 20, .72);
+  border: 1px solid rgba(255, 255, 255, .07);
+  color: var(--text-dim);
+  font-size: 11px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+/* Hiérarchie ------------------------------------------------------- */
+.hierarchy .entity-row {
+  cursor: pointer;
+  border-radius: 5px;
+  min-height: 24px;
+  position: relative;
+  transition: background .12s ease;
+}
+.hierarchy .entity-row:hover { background: var(--panel-2); }
+.hierarchy .entity-row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.hierarchy .entity-row.drop-target {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+.entity-icon {
+  width: 14px;
+  text-align: center;
+  font-size: 11px;
+  opacity: .85;
+  flex: none;
+}
+.entity-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entity-marks {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-dim);
+  opacity: .75;
+  white-space: nowrap;
+}
+
+/* Composants de l'inspecteur --------------------------------------- */
+.component {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  padding: 8px 10px 10px;
+}
+.component > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.component > header h3 {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.component .field { margin: 0 0 6px; }
+.component .meta { margin: 6px 0 0; font-size: 11px; color: var(--text-dim); }
+
+.vec3.single { grid-template-columns: 1fr auto; }
+.range-box { display: flex; align-items: center; gap: 8px; }
+.range-box input[type="range"] { flex: 1; accent-color: var(--accent); }
+.range-value {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  min-width: 34px;
+  text-align: right;
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-top: 6px;
+  cursor: pointer;
+}
+.toggle-row input { accent-color: var(--accent); }
+
+.mini-select {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+/* Assets ------------------------------------------------------------ */
+.asset-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: default;
+}
+.asset-row:hover { background: var(--panel-2); }
+.asset-icon { width: 14px; text-align: center; opacity: .85; }
+.asset-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.asset-size { margin-left: auto; color: var(--text-dim); font-size: 10px; }
+
+/* Petites retouches ------------------------------------------------- */
+.icon-btn:disabled { opacity: .35; cursor: default; }
+#btn-play.active { color: var(--ok, #48c78e); }
+kbd {
+  float: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  padding-left: 12px;
+}

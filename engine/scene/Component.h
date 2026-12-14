@@ -33,6 +33,9 @@ struct Material {
     float roughness = 0.55f;
     float metallic = 0.0f;
     Vec3 emission{0.0f, 0.0f, 0.0f};
+    // Texture procédurale appliquée en plus de la couleur de base : "", "damier",
+    // "briques", "grille" ou "bois". Aucun fichier externe, donc rien à installer.
+    std::string texture;
 };
 
 // Rendu d'une primitive. meshPath est réservé à l'import de maillages (V0.2).

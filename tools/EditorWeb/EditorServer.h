@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,11 @@ public:
     GameRuntime& Runtime();
     const GameRuntime& Runtime() const;
 
+    // Avance la simulation d'un pas, sous verrou : c'est la seule façon
+    // autorisée de faire tourner le moteur quand le serveur HTTP est actif
+    // (les handlers touchent la même scène depuis un autre thread).
+    void Advance(double dt);
+
     // Initialise une scène de démonstration sans ouvrir de socket (tests, CI).
     void InitForTests();
 
@@ -65,6 +71,12 @@ private:
     // Après création/ouverture : charge la scène principale dans le runtime.
     bool LoadProjectScene();
 
+    // Le serveur HTTP traite les requêtes dans son propre thread alors que la
+    // boucle principale fait avancer la simulation : sans ce verrou, créer ou
+    // ouvrir un projet remplaçait la scène pendant un pas de simulation
+    // (corruption mémoire, plantage du processus, page « connexion échouée »).
+    // Récursif : Start() ouvre un projet en tenant déjà le verrou.
+    mutable std::recursive_mutex m_runtimeLock;
     std::unique_ptr<GameRuntime> m_runtime;
     std::unique_ptr<HttpServer> m_http;
     std::unique_ptr<Project> m_project;

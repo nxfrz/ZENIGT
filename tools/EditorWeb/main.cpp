@@ -5,21 +5,70 @@
 //
 // Le moteur détient la scène ; l'interface HTML dialogue avec l'API JSON servie
 // sur le même port. Aucune dépendance externe (pas de Qt, pas de GPU).
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "core/Logger.h"
 #include "EditorServer.h"
 
 namespace {
 
-zenigh::editorweb::EditorServer* g_server = nullptr;
+// Un handler de signal ne peut pas appeler Stop() : il touche des sockets et
+// des verrous, ce qui n'est pas permis dans un contexte de signal. Il lève
+// seulement un drapeau, la boucle principale s'arrête proprement elle-même.
+std::atomic<bool> g_stop{false};
+std::mutex g_logMutex;
+
+// Emplacement du journal. L'exe tourne sans console (le Hub le lance avec
+// CREATE_NO_WINDOW) : sans fichier, un plantage ne laisserait aucune trace.
+std::string LogPath() {
+#ifdef _WIN32
+    char tmp[MAX_PATH] = {};
+    if (GetTempPathA(MAX_PATH, tmp) == 0) return "zenigh_editor.log";
+    return std::string(tmp) + "zenigh_editor.log";
+#else
+    return "/tmp/zenigh_editor.log";
+#endif
+}
+
+// Écrit à la fois sur stderr et dans le fichier.
+void FileLog(zenigh::LogLevel level, std::string_view message) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    std::ofstream file(LogPath(), std::ios::app);
+    file << '[' << zenigh::ToString(level) << "] " << message << '\n';
+    std::fprintf(stderr, "[%s] %.*s\n", zenigh::ToString(level),
+                 static_cast<int>(message.size()), message.data());
+}
+
+#ifdef _WIN32
+// Un plantage devient une ligne lisible dans le journal au lieu d'une
+// disparition silencieuse que l'interface signale par « connexion échouée ».
+LONG WINAPI OnCrash(EXCEPTION_POINTERS* info) {
+    std::lock_guard<std::mutex> lock(g_logMutex);
+    std::ofstream file(LogPath(), std::ios::app);
+    const DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
+    file << "[CRASH] code=0x" << std::hex << code << std::dec
+         << " adresse=" << (info && info->ExceptionRecord
+                                ? info->ExceptionRecord->ExceptionAddress
+                                : nullptr)
+         << '\n';
+    if (info && info->ExceptionRecord && info->ExceptionRecord->ExceptionCode == 0xC0000005) {
+        file << "[CRASH] violation d'accès (lecture/écriture invalide)\n";
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
 
 // L'interface (HTML/CSS/JS) est livrée à côté de l'exécutable, dans « web ».
 // Au build, ZENIGH_EDITOR_WEBROOT pointe vers l'arborescence des sources : on
@@ -45,7 +94,7 @@ std::string ResolveWebRoot(const std::filesystem::path& exeDir, const std::strin
 }
 
 void OnSignal(int) {
-    if (g_server) g_server->Stop();
+    g_stop = true;
 }
 
 } // namespace
@@ -94,8 +143,14 @@ int main(int argc, char** argv) {
     std::filesystem::path exeDir = std::filesystem::absolute(argv[0], ec).parent_path();
     options.webRoot = ResolveWebRoot(exeDir, webRootArg);
 
+    zenigh::Logger::SetSink(FileLog);
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(OnCrash);
+#endif
+    zenigh::Logger::Info("ZENIGH éditeur : démarrage, interface = " + options.webRoot
+                         + ", journal = " + LogPath());
+
     zenigh::editorweb::EditorServer server;
-    g_server = &server;
     std::signal(SIGINT, OnSignal);
     std::signal(SIGTERM, OnSignal);
 
@@ -114,8 +169,10 @@ int main(int argc, char** argv) {
 
     // La simulation avance à 60 Hz côté serveur ; le rendu n'est calculé qu'à
     // la demande de l'interface (le viewport).
-    while (server.IsRunning()) {
-        server.Runtime().FixedStep(1.0 / 60.0);
+    while (server.IsRunning() && !g_stop.load()) {
+        // Advance() verrouille : le thread HTTP ne doit jamais voir la scène
+        // se modifier pendant qu'il la lit ou la remplace.
+        server.Advance(1.0 / 60.0);
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     return 0;

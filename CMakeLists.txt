@@ -88,7 +88,9 @@ if(ZENIGH_BUILD_TOOLS)
   install(TARGETS zenigh_project_creator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
   # L'éditeur et son interface : sans eux, le Hub n'a rien à ouvrir.
   install(TARGETS zenigh_editor_web RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
-  install(DIRECTORY tools/EditorWeb/web
+  # Le slash final est indispensable : sans lui, CMake recrée un sous-dossier
+  # « web » et l'interface finit dans bin/web/web.
+  install(DIRECTORY tools/EditorWeb/web/
           DESTINATION ${CMAKE_INSTALL_BINDIR}/web COMPONENT runtime)
 endif()
 

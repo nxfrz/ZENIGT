@@ -19,6 +19,12 @@ struct RigidBody {
     float angularDamping = 0.05f;
     float gravityScale = 1.0f;
     bool lockRotation = false;  // utile pour les personnages (capsule verticale)
+
+    // Orientation courante. La physique intègre ce quaternion puis l'écrit dans
+    // Transform::rotation (Euler) : évite l'explosion des angles quand un corps
+    // roule librement.
+    Quat orientation{};
+    bool hasOrientation = false;
 };
 
 } // namespace zenigh

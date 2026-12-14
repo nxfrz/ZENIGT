@@ -10,6 +10,7 @@ set(ZENIGH_TESTS
     ScriptTests
     RuntimeTests
     PerfTests
+    EditorTests
 )
 
 foreach(name ${ZENIGH_TESTS})
@@ -18,3 +19,10 @@ foreach(name ${ZENIGH_TESTS})
   target_link_libraries(${name} PRIVATE zenigh_ai)
   add_test(NAME ${name} COMMAND ${name})
 endforeach()
+
+# L'éditeur web vit dans tools/EditorWeb : sa suite a besoin du serveur et du
+# chemin de la racine statique (les fichiers HTML/CSS/JS servis au navigateur).
+target_sources(EditorTests PRIVATE ${PROJECT_SOURCE_DIR}/tools/EditorWeb/EditorServer.cpp)
+target_include_directories(EditorTests PRIVATE ${PROJECT_SOURCE_DIR}/tools/EditorWeb)
+target_compile_definitions(EditorTests PRIVATE
+    ZENIGH_EDITOR_WEBROOT="${PROJECT_SOURCE_DIR}/tools/EditorWeb/web")

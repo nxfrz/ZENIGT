@@ -81,11 +81,19 @@ void GameRuntime::CreateDemoScene() {
     // Pyramide de caisses pilotées par la physique.
     const Vec3 colors[3] = {{0.86f, 0.42f, 0.22f}, {0.25f, 0.55f, 0.85f}, {0.35f, 0.75f, 0.40f}};
     int index = 0;
+    // Cubes de 1 m (demi-arête 0,5 × échelle 1) empilés SANS pénétration : le
+    // sol est à y = -0,2 (dessus), le premier niveau repose donc à y = 0,5.
+    // L'ancienne version espacait les niveaux de 0,55 m pour des cubes de 1 m :
+    // 45 cm de recouvrement dès le premier pas → la pile explosait.
+    // Pyramide classique : 3 caisses en bas, 2 au milieu, 1 en haut. Chaque
+    // niveau est décalé d'une demi-largeur (0,51 m) pour reposer sur deux
+    // caisses, sinon les caisses du haut flottent dans le vide.
     for (int level = 0; level < 3; ++level) {
-        for (int i = 0; i <= level; ++i) {
+        const int count = 3 - level;
+        for (int i = 0; i < count; ++i) {
             auto cube = m_scene.CreateEntity("Caisse " + std::to_string(++index));
-            cube.GetTransform()->position = {static_cast<float>(i - level) * 1.15f,
-                                             0.55f + static_cast<float>(2 - level) * 0.55f, 0.0f};
+            cube.GetTransform()->position = {static_cast<float>(i) * 1.02f - static_cast<float>(count - 1) * 0.51f,
+                                             0.3f + 0.5f + static_cast<float>(level) * 1.005f, 0.0f};
             MeshRendererComponent mesh;
             mesh.material.baseColor = colors[index % 3];
             mesh.material.roughness = 0.5f;

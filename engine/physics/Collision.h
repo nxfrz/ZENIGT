@@ -50,10 +50,21 @@ struct CollisionEvent {
 };
 
 // Contact entre deux formes. `normal` pointe de A vers B ; `penetration` > 0.
-struct Contact {
+struct Contact {  // (usage interne)
     Vec3 normal{0, 1, 0};
     float penetration = 0.0f;
     Vec3 point{};               // point d'application approximatif (monde)
+};
+
+// Manifold : un contact peut avoir jusqu'à 4 points (une face de cube posée sur
+// une autre). Un seul point au centre ne permet pas d'empiler : le couple est
+// absent et les piles s'effondrent.
+struct Manifold {
+    Vec3 normal{0, 1, 0};       // de A vers B
+    float penetration = 0.0f;
+    int count = 0;
+    Vec3 points[4]{};
+    float depths[4]{};
 };
 
 struct Ray {
@@ -85,6 +96,11 @@ bool CollideSphereObb(const Vec3& cs, float r, const Vec3& cb, const Vec3& half,
 // Boîtes orientées (SAT avec axes + arêtes croisées).
 bool CollideObbObb(const Vec3& ca, const Vec3& ha, const Rotation3& ra,
                    const Vec3& cb, const Vec3& hb, const Rotation3& rb, Contact& out);
+
+// Variante multi-points (jusqu'à 4 points) pour les paires boîte/boîte : la
+// résolution a besoin du couple réel pour que les piles tiennent.
+bool CollideObbObbManifold(const Vec3& ca, const Vec3& ha, const Rotation3& ra, const Vec3& cb,
+                           const Vec3& hb, const Rotation3& rb, Manifold& out);
 // A = sphère, B = capsule verticale.
 bool CollideSphereCapsule(const Vec3& cs, float r, const Vec3& cc, float halfHeight, float cr,
                           Contact& out);

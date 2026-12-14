@@ -1,3 +1,5 @@
+#include <unordered_set>
+
 #include "physics/PhysicsWorld.h"
 #include <algorithm>
 #include <cmath>
@@ -83,6 +85,24 @@ bool Generate(const Body& a, const Body& b, Contact& c) {
                                  b.radius, c);
 }
 
+// Remplit `out` avec 1..4 points de contact. Les paires boîte/boîte passent
+// par le manifold multi-points ; les autres formes par le contact simple.
+bool GenerateManifold(const Body& a, const Body& b, Manifold& out) {
+    if (a.shape == Body::Shape::Box && b.shape == Body::Shape::Box) {
+        out = Manifold{};
+        return CollideObbObbManifold(a.t->position, a.half, a.rot, b.t->position, b.half, b.rot, out);
+    }
+    Contact c;
+    if (!Generate(a, b, c)) return false;
+    out = Manifold{};
+    out.normal = c.normal;
+    out.penetration = c.penetration;
+    out.count = 1;
+    out.points[0] = c.point;
+    out.depths[0] = c.penetration;
+    return true;
+}
+
 Vec3 VelocityOf(const Body& b) { return b.rb ? b.rb->velocity : Vec3{}; }
 
 // Rayon d'inertie approché (sphère de volume équivalent).
@@ -98,50 +118,75 @@ float InertiaRadius(const Body& b) {
     return 0.5f;
 }
 
-void Resolve(Body& a, Body& b, const Contact& c) {
+
+// Résout tout un manifold d'un coup. L'impulsion est répartie point par point
+// pour la vitesse linéaire, mais le COUPLE est calculé une seule fois à partir
+// du barycentre des points de contact : résoudre le couple point par point rend
+// le résultat dépendant de l'ordre et, pour un cube tombant à plat (4 points
+// symétriques), la première impulsion décentrée injectait ~11 rad/s de spin.
+void ResolveManifold(Body& a, Body& b, const Manifold& m) {
+    if (m.count <= 0) return;
     const float invSum = a.invMass + b.invMass;
     if (invSum <= 0.0f) return;
 
-    // Correction de position (retire la pénétration, avec une petite tolérance).
-    const float kSlop = 0.005f, kPercent = 0.8f;
-    const float corr = std::max(c.penetration - kSlop, 0.0f) / invSum * kPercent;
-    a.t->position -= c.normal * (corr * a.invMass);
-    b.t->position += c.normal * (corr * b.invMass);
+    Vec3 centroid{};
+    float maxDepth = 0.0f;
+    for (int i = 0; i < m.count; ++i) {
+        centroid += m.points[i];
+        maxDepth = std::max(maxDepth, m.depths[i]);
+    }
+    centroid = centroid * (1.0f / static_cast<float>(m.count));
 
-    const Vec3 rv = VelocityOf(b) - VelocityOf(a);
-    const float vn = Dot(rv, c.normal);
-    if (vn > 0.0f) return;                                   // déjà en séparation
+    // Correction de position : une seule fois par manifold, avec la profondeur
+    // maximale, sinon les quatre coins corrigent quatre fois de suite et le
+    // corps est éjecté.
+    const float kSlop = 0.005f, kPercent = 0.8f;
+    const float corr = std::min(std::max(maxDepth - kSlop, 0.0f), 0.25f) / invSum * kPercent;
+    a.t->position -= m.normal * (corr * a.invMass);
+    b.t->position += m.normal * (corr * b.invMass);
 
     const float ra = a.rb ? a.rb->restitution : 0.0f, rb = b.rb ? b.rb->restitution : 0.0f;
-    const float e = (-vn > 1.0f) ? std::max(ra, rb) : 0.0f;  // pas de rebond à faible vitesse
-    const float jn = -(1.0f + e) * vn / invSum;
-    const Vec3 impulse = c.normal * jn;
-    if (a.rb && a.invMass > 0.0f) a.rb->velocity -= impulse * a.invMass;
-    if (b.rb && b.invMass > 0.0f) b.rb->velocity += impulse * b.invMass;
-
-    // Rotation : couple appliqué au point de contact (approximation).
-    if (a.rb && !a.rb->lockRotation && a.invMass > 0.0f) {
-        const Vec3 lever = c.point - a.t->position;
-        a.rb->angularVelocity -= Cross(lever, impulse) * (a.invMass / std::max(InertiaRadius(a), 0.05f));
-    }
-    if (b.rb && !b.rb->lockRotation && b.invMass > 0.0f) {
-        const Vec3 lever = c.point - b.t->position;
-        b.rb->angularVelocity += Cross(lever, impulse) * (b.invMass / std::max(InertiaRadius(b), 0.05f));
-    }
-
-    // Frottement de Coulomb.
-    const Vec3 rv2 = VelocityOf(b) - VelocityOf(a);
-    const Vec3 tangentVel = rv2 - c.normal * Dot(rv2, c.normal);
-    const float tl = Length(tangentVel);
-    if (tl < 1e-6f) return;
-    const Vec3 tangent = tangentVel * (1.0f / tl);
     const float fa = a.rb ? a.rb->friction : 0.3f, fb = b.rb ? b.rb->friction : 0.3f;
     const float mu = std::sqrt(fa * fb);
-    float jt = -Dot(rv2, tangent) / invSum;
-    jt = std::clamp(jt, -jn * mu, jn * mu);
-    const Vec3 fimp = tangent * jt;
-    if (a.rb && a.invMass > 0.0f) a.rb->velocity -= fimp * a.invMass;
-    if (b.rb && b.invMass > 0.0f) b.rb->velocity += fimp * b.invMass;
+
+    Vec3 totalImpulse{};
+    for (int i = 0; i < m.count; ++i) {
+        const Vec3 rv = VelocityOf(b) - VelocityOf(a);
+        const float vn = Dot(rv, m.normal);
+        if (vn > 0.0f) continue;                              // déjà en séparation
+        const float e = (-vn > 1.0f) ? std::max(ra, rb) : 0.0f;
+        const float jn = -(1.0f + e) * vn / invSum;
+        const Vec3 impulse = m.normal * jn;
+        if (a.rb && a.invMass > 0.0f) a.rb->velocity -= impulse * a.invMass;
+        if (b.rb && b.invMass > 0.0f) b.rb->velocity += impulse * b.invMass;
+        totalImpulse += impulse;
+
+        // Frottement de Coulomb (linéaire uniquement : coupler la friction à la
+        // rotation via la vitesse du point cassait TestFriction).
+        const Vec3 rv2 = VelocityOf(b) - VelocityOf(a);
+        const Vec3 tangentVel = rv2 - m.normal * Dot(rv2, m.normal);
+        const float tl = Length(tangentVel);
+        if (tl < 1e-6f) continue;
+        const Vec3 tangent = tangentVel * (1.0f / tl);
+        float jt = -Dot(rv2, tangent) / invSum;
+        jt = std::clamp(jt, -jn * mu, jn * mu);
+        const Vec3 fimp = tangent * jt;
+        if (a.rb && a.invMass > 0.0f) a.rb->velocity -= fimp * a.invMass;
+        if (b.rb && b.invMass > 0.0f) b.rb->velocity += fimp * b.invMass;
+    }
+
+    // Couple au barycentre : nul pour des points symétriques (cube à plat),
+    // correct pour un contact excentré (cube sur un coin, qui doit basculer).
+    const float invIa = 1.0f / std::max(InertiaRadius(a), 0.05f);
+    const float invIb = 1.0f / std::max(InertiaRadius(b), 0.05f);
+    if (a.rb && !a.rb->lockRotation && a.invMass > 0.0f) {
+        const Vec3 lever = centroid - a.t->position;
+        a.rb->angularVelocity -= Cross(lever, totalImpulse) * (a.invMass * invIa);
+    }
+    if (b.rb && !b.rb->lockRotation && b.invMass > 0.0f) {
+        const Vec3 lever = centroid - b.t->position;
+        b.rb->angularVelocity += Cross(lever, totalImpulse) * (b.invMass * invIb);
+    }
 }
 
 constexpr std::uint64_t KeyOf(std::int32_t x, std::int32_t y, std::int32_t z) {
@@ -210,8 +255,18 @@ void PhysicsWorld::StepInternal(World& world, float fdt) {
         if (!t || rb.isStatic) return;
         t->position += rb.velocity * fdt;
         if (!rb.lockRotation) {
-            // Intègre la vitesse angulaire dans les angles d'Euler (petits pas).
-            t->rotation += rb.angularVelocity * (kRadToDeg * fdt);
+            // Intégration exacte axe-angle : q <- Δq · q. Si l'éditeur ou un
+            // script a modifié Transform::rotation, on resynchronise d'abord.
+            if (!rb.hasOrientation) {
+                rb.orientation = Quat::FromEulerDeg(t->rotation);
+                rb.hasOrientation = true;
+            }
+            const float spin = Length(rb.angularVelocity);
+            if (spin > 1e-5f) {
+                const Quat delta = Quat::FromAxisAngle(rb.angularVelocity * (1.0f / spin), spin * fdt);
+                rb.orientation = (delta * rb.orientation).Unit();
+                t->rotation = rb.orientation.ToEulerDeg();
+            }
         }
     });
 
@@ -331,14 +386,26 @@ void PhysicsWorld::StepInternal(World& world, float fdt) {
     currentKeys.reserve(candidates.size());
     m_events.clear();
 
+    // Manifolds recalculés à chaque itération : correction de position et
+    // rotation modifient la géométrie, il faut des points frais.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> activePairs;
+    activePairs.reserve(candidates.size());
     for (const auto& [ia, ib] : candidates) {
         Body& a = bodies[ia];
         Body& b = bodies[ib];
-        Contact c;
-        if (!Generate(a, b, c)) continue;
+        Manifold m;
+        if (!GenerateManifold(a, b, m)) continue;
         const bool trig = a.trigger || b.trigger;
         m_collisions.push_back({a.id, b.id, trig});
-        if (!trig) contacts.emplace_back(ia, ib);
+        if (!trig) {
+            contacts.emplace_back(ia, ib);
+            activePairs.emplace_back(ia, ib);
+        }
+        // Point « représentatif » pour l'événement : le premier du manifold.
+        Contact c;
+        c.normal = m.normal;
+        c.penetration = m.penetration;
+        c.point = m.count > 0 ? m.points[0] : (a.t->position + b.t->position) * 0.5f;
 
         // Clé de paire indépendante de l'ordre des corps.
         const std::uint32_t lo = std::min(a.id.index, b.id.index);
@@ -386,36 +453,73 @@ void PhysicsWorld::StepInternal(World& world, float fdt) {
 
     const int iterations = detectOnly ? 0 : std::max(1, solverIterations);
     for (int iter = 0; iter < iterations; ++iter) {
+        // Une passe = tous les points de tous les manifolds, du bas vers le
+        // haut (les corps statiques/ancrés en premier) pour une convergence
+        // correcte des piles.
         for (const auto& [ia, ib] : contacts) {
             Body& a = bodies[ia];
             Body& b = bodies[ib];
-            Contact c;
-            if (Generate(a, b, c)) Resolve(a, b, c);
+            Manifold m;
+            if (!GenerateManifold(a, b, m)) continue;
+            ResolveManifold(a, b, m);
         }
-        // Joints rigides : ramène la distance à `length`.
-        for (const Joint& jt : m_joints) {
-            if (jt.type != JointType::Distance) continue;
-            Transform* ta = world.Get<Transform>(jt.a);
-            Transform* tb = world.Get<Transform>(jt.b);
-            if (!ta || !tb) continue;
-            RigidBody* ra = world.Get<RigidBody>(jt.a);
-            RigidBody* rb = world.Get<RigidBody>(jt.b);
-            const float ima = (ra && !ra->isStatic && ra->mass > 0) ? 1.0f / ra->mass : 0.0f;
-            const float imb = (rb && !rb->isStatic && rb->mass > 0) ? 1.0f / rb->mass : 0.0f;
-            const float sum = ima + imb;
-            if (sum <= 0.0f) continue;
-            const Vec3 d = tb->position - ta->position;
-            const float len = Length(d);
-            if (len < 1e-6f) continue;
-            const Vec3 n = d * (1.0f / len);
-            const float err = len - jt.length;
-            ta->position += n * (err * ima / sum);
-            tb->position -= n * (err * imb / sum);
-            const float relV = Dot((rb ? rb->velocity : Vec3{}) - (ra ? ra->velocity : Vec3{}), n);
-            const float j = -relV / sum;
-            if (ima > 0.0f) ra->velocity -= n * (j * ima);
-            if (imb > 0.0f) rb->velocity += n * (j * imb);
+    }
+
+    // Joints rigides : ramène la distance à `length`.
+    for (const Joint& jt : m_joints) {
+        if (detectOnly || jt.type != JointType::Distance) continue;
+        Transform* ta = world.Get<Transform>(jt.a);
+        Transform* tb = world.Get<Transform>(jt.b);
+        if (!ta || !tb) continue;
+        RigidBody* ra = world.Get<RigidBody>(jt.a);
+        RigidBody* rb = world.Get<RigidBody>(jt.b);
+        const float ima = (ra && !ra->isStatic && ra->mass > 0) ? 1.0f / ra->mass : 0.0f;
+        const float imb = (rb && !rb->isStatic && rb->mass > 0) ? 1.0f / rb->mass : 0.0f;
+        const float sum = ima + imb;
+        if (sum <= 0.0f) continue;
+        const Vec3 d = tb->position - ta->position;
+        const float len = Length(d);
+        if (len < 1e-6f) continue;
+        const Vec3 n = d * (1.0f / len);
+        const float err = len - jt.length;
+        ta->position += n * (err * ima / sum);
+        tb->position -= n * (err * imb / sum);
+        const float relV = Dot((rb ? rb->velocity : Vec3{}) - (ra ? ra->velocity : Vec3{}), n);
+        const float j = -relV / sum;
+        if (ima > 0.0f) ra->velocity -= n * (j * ima);
+        if (imb > 0.0f) rb->velocity += n * (j * imb);
+    }
+
+    // Garde-fou post-solveur : quand l'éditeur téléporte un corps statique (sol
+    // déplacé sur des caisses, scène éditée en direct), la pénétration initiale
+    // peut être énorme et les impulsions de correction font exploser les
+    // vitesses. On écrête ici, après tous les contacts, pour que la simulation
+    // reste stable en édition.
+    if (!detectOnly) {
+        // Amortissement angulaire de contact : notre solveur est séquentiel par
+        // impulsions, sans couplage complet vitesse/rotation. Une fois un corps
+        // posé (vitesse faible, contact présent), sa rotation résiduelle n'a
+        // plus de source d'énergie : on la dissipe pour éviter qu'un cube
+        // « tourbillonne » indéfiniment sur place.
+        std::unordered_set<std::uint32_t> inContact;
+        for (const CollisionPair& p : m_collisions) {
+            inContact.insert(p.a.index);
+            inContact.insert(p.b.index);
         }
+        world.Each<RigidBody>([&](EntityId id, RigidBody& rb) {
+            if (rb.isStatic) return;
+            const float speed = Length(rb.velocity);
+            if (speed > maxLinearVelocity && speed > 0.0f)
+                rb.velocity = rb.velocity * (maxLinearVelocity / speed);
+            const float spin = Length(rb.angularVelocity);
+            if (spin > maxAngularVelocity && spin > 0.0f)
+                rb.angularVelocity = rb.angularVelocity * (maxAngularVelocity / spin);
+            const bool resting = speed < 0.5f && inContact.count(id.index) != 0;
+            if (resting && spin > 0.0f) {
+                const float damped = spin * std::max(0.0f, 1.0f - 8.0f * fdt);
+                rb.angularVelocity = damped < 0.05f ? Vec3{} : rb.angularVelocity * (damped / spin);
+            }
+        });
     }
 }
 

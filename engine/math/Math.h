@@ -285,4 +285,64 @@ struct Mat3 {
     }
 };
 
+
+// Quaternion unitaire (rotation 3D). Utilisé par la physique pour intégrer la
+// vitesse angulaire sans singularité de gimbal : rotation += ω·dt en Euler est
+// faux dès que plusieurs axes tournent simultanément.
+struct Quat {
+    float w = 1.0f, x = 0.0f, y = 0.0f, z = 0.0f;
+
+    static Quat FromAxisAngle(const Vec3& axis, float radians) {
+        const Vec3 n = Normalized(axis);
+        const float h = radians * 0.5f, s = std::sin(h);
+        return {std::cos(h), n.x * s, n.y * s, n.z * s};
+    }
+    static Quat FromEulerDeg(const Vec3& degrees) {
+        // R = Rz * Ry * Rx, cohérent avec Mat4::RotationEulerDeg.
+        const Vec3 r = degrees * kDegToRad;
+        const Quat qx = FromAxisAngle({1, 0, 0}, r.x);
+        const Quat qy = FromAxisAngle({0, 1, 0}, r.y);
+        const Quat qz = FromAxisAngle({0, 0, 1}, r.z);
+        return qz * qy * qx;
+    }
+    Vec3 ToEulerDeg() const {
+        // Extraction ZYX (lacet, tangage, roulis) depuis la matrice.
+        const Mat4 m = ToMatrix();
+        const float sy = std::sqrt(m.At(0, 0) * m.At(0, 0) + m.At(1, 0) * m.At(1, 0));
+        Vec3 e;
+        if (sy > 1e-6f) {
+            e.x = std::atan2(m.At(2, 1), m.At(2, 2));
+            e.y = std::atan2(-m.At(2, 0), sy);
+            e.z = std::atan2(m.At(1, 0), m.At(0, 0));
+        } else {
+            e.x = std::atan2(-m.At(1, 2), m.At(1, 1));
+            e.y = std::atan2(-m.At(2, 0), sy);
+            e.z = 0.0f;
+        }
+        return e * kRadToDeg;
+    }
+    Mat4 ToMatrix() const {
+        Mat4 m;
+        const float xx = x * x, yy = y * y, zz = z * z;
+        const float xy = x * y, xz = x * z, yz = y * z;
+        const float wx = w * x, wy = w * y, wz = w * z;
+        m.At(0, 0) = 1 - 2 * (yy + zz); m.At(0, 1) = 2 * (xy - wz);     m.At(0, 2) = 2 * (xz + wy);
+        m.At(1, 0) = 2 * (xy + wz);     m.At(1, 1) = 1 - 2 * (xx + zz); m.At(1, 2) = 2 * (yz - wx);
+        m.At(2, 0) = 2 * (xz - wy);     m.At(2, 1) = 2 * (yz + wx);     m.At(2, 2) = 1 - 2 * (xx + yy);
+        return m;
+    }
+    Quat Unit() const {
+        const float len = std::sqrt(w * w + x * x + y * y + z * z);
+        if (len < 1e-8f) return {};
+        const float inv = 1.0f / len;
+        return {w * inv, x * inv, y * inv, z * inv};
+    }
+    Quat operator*(const Quat& b) const {
+        return {w * b.w - x * b.x - y * b.y - z * b.z,
+                w * b.x + x * b.w + y * b.z - z * b.y,
+                w * b.y - x * b.z + y * b.w + z * b.x,
+                w * b.z + x * b.y - y * b.x + z * b.w};
+    }
+};
+
 } // namespace zenigh

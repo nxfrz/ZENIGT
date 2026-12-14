@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZENIGH — Éditeur</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">ZENIGH <span>éditeur</span></div>
+    <div class="scene-name" id="scene-name">—</div>
+    <div class="controls">
+      <button id="btn-play" title="Simuler une frame">▶ Frame</button>
+      <button id="btn-play10" title="Simuler 10 frames">▶▶ ×10</button>
+      <button id="btn-reset" title="Recharger la scène de démo">⟲ Démo</button>
+      <button id="btn-save" title="Sauvegarder la scène">💾</button>
+      <label class="stats" id="stats">chargement…</label>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel hierarchy">
+      <h2>Hiérarchie <button id="btn-add" title="Nouvelle entité">+</button></h2>
+      <ul id="entity-list"></ul>
+    </aside>
+
+    <section class="viewport-panel">
+      <div class="viewport-wrap">
+        <img id="viewport" alt="viewport 3D" draggable="false">
+        <div class="viewport-overlay" id="overlay"></div>
+      </div>
+      <div class="viewport-bar">
+        <label><input type="checkbox" id="auto-render" checked> rendu auto</label>
+        <button id="btn-render">Rafraîchir</button>
+        <span class="hint">Sélectionnez une entité puis modifiez son transformateur.</span>
+      </div>
+    </section>
+
+    <aside class="panel inspector">
+      <h2>Inspecteur</h2>
+      <div id="inspector-empty" class="empty">Aucune sélection</div>
+      <div id="inspector-body" hidden>
+        <label class="field"><span>Nom</span><input id="ins-name" type="text" readonly></label>
+        <fieldset>
+          <legend>Position</legend>
+          <div class="vec3">
+            <input id="px" type="number" step="0.1"><input id="py" type="number" step="0.1"><input id="pz" type="number" step="0.1">
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Rotation (°)</legend>
+          <div class="vec3">
+            <input id="rx" type="number" step="1"><input id="ry" type="number" step="1"><input id="rz" type="number" step="1">
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Échelle</legend>
+          <div class="vec3">
+            <input id="sx" type="number" step="0.1"><input id="sy" type="number" step="0.1"><input id="sz" type="number" step="0.1">
+          </div>
+        </fieldset>
+        <button id="btn-apply">Appliquer</button>
+        <button id="btn-delete" class="danger">Supprimer</button>
+        <div id="ins-meta" class="meta"></div>
+      </div>
+    </aside>
+
+    <aside class="panel console-panel">
+      <h2>Console ZenScript</h2>
+      <div id="console-out" class="console-out"></div>
+      <div class="console-input">
+        <input id="console-in" type="text" placeholder="ex. 2 + 2  ou  sin(0.5)">
+        <button id="btn-eval">Exécuter</button>
+      </div>
+    </aside>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

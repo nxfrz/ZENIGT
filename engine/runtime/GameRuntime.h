@@ -29,6 +29,7 @@ public:
     // Charge la scène depuis un fichier. Retourne false si le fichier est invalide.
     bool LoadScene(const std::string& path);
     Scene& GetScene() noexcept { return m_scene; }
+    const Scene& GetScene() const noexcept { return m_scene; }
     PhysicsWorld& GetPhysics() noexcept { return m_physics; }
     SceneRenderer& GetRenderer() noexcept { return m_renderer; }
     ScriptEngine& GetScripts() noexcept { return m_scripts; }

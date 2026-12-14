@@ -26,6 +26,13 @@ target_link_libraries(zenigh_ai PUBLIC zenigh_engine)
 if(ZENIGH_BUILD_TOOLS)
   add_executable(zenigh_project_creator tools/ProjectCreator/main.cpp)
   target_link_libraries(zenigh_project_creator PRIVATE zenigh_ai)
+
+  # Éditeur web : serveur HTTP + interface HTML/CSS/JS, sans dépendance à Qt.
+  add_executable(zenigh_editor_web tools/EditorWeb/main.cpp tools/EditorWeb/EditorServer.cpp)
+  target_include_directories(zenigh_editor_web PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb)
+  target_compile_definitions(zenigh_editor_web PRIVATE
+      ZENIGH_EDITOR_WEBROOT="${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web")
+  target_link_libraries(zenigh_editor_web PRIVATE zenigh_ai)
 endif()
 
 if(WIN32 AND ZENIGH_BUILD_TOOLS)

@@ -3,6 +3,8 @@
 Moteur de jeux vidéo indépendant : C++20, CMake, Vulkan (à venir), Qt 6 pour l'éditeur.
 **État : V0.1 en cours.** Voir `docs/ROADMAP.md` pour ce qui fonctionne réellement.
 
+Tests : `ctest --preset linux` (11 suites, dont l'éditeur web).
+
 ## Compiler (Windows, Visual Studio 2022)
     cmake --preset windows-vs2022
     cmake --build --preset windows-release
@@ -15,10 +17,50 @@ Moteur de jeux vidéo indépendant : C++20, CMake, Vulkan (à venir), Qt 6 pour 
 Sous Linux : `cmake --preset linux-ninja && cmake --build --preset linux-release && ctest --preset linux`.
 Détails : `docs/INSTALLATION.md`.
 
+## Éditeur web (sans Qt)
+
+Un éditeur dans le navigateur, servi par le moteur lui-même : aucun paquet
+externe, aucun framework front-end.
+
+    cmake --build build --target zenigh_editor_web
+    ./build/zenigh_editor_web --port 18095 --width 640 --height 400
+
+Puis ouvrir <http://localhost:18095/>. Options : `--port`, `--webroot`,
+`--width`, `--height`. Le serveur s'arrête sur SIGINT/SIGTERM.
+
+- `engine/networking/HttpServer.*` : serveur HTTP minimal (routes, fichiers
+  statiques, types MIME, protection contre « .. » dans les chemins).
+- `tools/EditorWeb/` : `EditorServer` (API JSON + viewport PNG encodé à la main,
+  DEFLATE et CRC32 maison pour rester sans dépendance zlib), `main.cpp`, et
+  l'interface `web/` (HTML/CSS/JS).
+- API : `scene`, `step`, `viewport`, `entity/add`, `entity/remove`,
+  `entity/transform`, `script/attach`, `eval`, `script/check`, `scene/save`,
+  `scene/load`, `scene/reset`, `quit`.
+- Réglages : `--port` (défaut 8080, `0` = port libre), `--webroot`,
+  `--width`/`--height`.
+
+## Physique
+
+- Collisions boîte/boîte par **manifold multi-points** : SAT sur les 6 axes de
+  faces, puis clipping Sutherland-Hodgman de la face incidente (jusqu'à 4 points
+  d'appui). C'est ce qui permet d'empiler des caisses ; un contact unique au
+  milieu des centres ne peut pas stabiliser une pile.
+- Le couple est calculé au barycentre des points de contact, une seule fois par
+  manifold : point par point, un cube tombant à plat (4 points symétriques)
+  recevait tout le couple sur son premier point et partait en vrille.
+- Rotation des corps par quaternion (axe-angle), jamais par addition d'angles
+  d'Euler : les rotations cumulées atteignaient des dizaines de milliers de
+  degrés.
+- Bornes de sécurité (vitesse, vitesse angulaire, correction de position) pour
+  que l'édition en direct — téléporter le sol sous des caisses — reste stable.
+- Formes : boîte, sphère, capsule ; paires mixtes par contact simple.
+  Joints : distance et ressort.
+
 ## Contenu
-- `engine/` : bibliothèque du moteur (core, ecs, scene, physics, resources, input, animation + modules non implémentés)
+- `engine/` : bibliothèque du moteur (core, ecs, scene, physics, networking, resources, input, animation + modules non implémentés)
 - `ai/` : fournisseur d'IA interchangeable, générateur de projet
 - `editor/` : éditeur Qt 6 (non compilé ni testé à ce jour, voir la roadmap)
+- `tools/EditorWeb/` : éditeur web autonome (voir ci-dessus)
 - `tests/`, `tools/`, `shaders/`, `docs/`, `assets/`, `projects/`, `plugins/`
 
 ## Paquets d'installation

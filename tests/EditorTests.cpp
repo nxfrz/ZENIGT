@@ -10,6 +10,7 @@
 #include <string>
 
 #include "EditorServer.h"
+#include "networking/HttpServer.h"
 #include "core/Logger.h"
 #include "TestUtil.h"
 
@@ -224,8 +225,11 @@ static void TestProjectCreateAndOpen() {
     CHECK(Contains(before.body, "\"open\":false"));
 
     const fs::path directory = root / "projects" / "JeuTest";
+    // generic_string() écrit les séparateurs en « / » : un chemin Windows avec
+    // des antislashs bruts ne serait pas du JSON valide (le parseur les
+    // interpréterait comme des échappements).
     const std::string body =
-        "{\"name\":\"JeuTest\",\"directory\":\"" + directory.string() + "\"}";
+        "{\"name\":\"JeuTest\",\"directory\":\"" + directory.generic_string() + "\"}";
     const HttpServer::Response created = server.HandleApi("POST", "/api/project/create", body);
     CHECK(created.status == 200);
     CHECK(Contains(created.body, "\"open\":true"));
@@ -241,18 +245,36 @@ static void TestProjectCreateAndOpen() {
     // Un nom invalide est refusé et n'écrit rien.
     const HttpServer::Response bad =
         server.HandleApi("POST", "/api/project/create",
-                         "{\"name\":\"a/b\",\"directory\":\"" + (root / "Bad").string() + "\"}");
+                         "{\"name\":\"a/b\",\"directory\":\"" +
+                             (root / "Bad").generic_string() + "\"}");
     CHECK(bad.status == 400);
     CHECK(!fs::exists(root / "Bad", ec));
 
     // Réouverture depuis le disque.
     const HttpServer::Response opened =
         server.HandleApi("POST", "/api/project/open",
-                         "{\"directory\":\"" + directory.string() + "\"}");
+                         "{\"directory\":\"" + directory.generic_string() + "\"}");
     CHECK(opened.status == 200);
     CHECK(Contains(opened.body, "\"open\":true"));
 
     fs::remove_all(root, ec);
+}
+
+// Les corps de l'API sont lus par un extracteur maison : il doit décoder les
+// séquences d'échappement. Sans cela, un chemin Windows envoyé par le Hub
+// (« C:\\Jeux\\MonJeu » échappé en « C:\\\\Jeux\\\\MonJeu ») serait tronqué à
+// chaque antislash, et la création de projet échouerait sous Windows.
+static void TestJsonFieldEscapes() {
+    const std::string body = R"({"name":"MonJeu","directory":"C:\\Jeux\\MonJeu","id":12})";
+    CHECK(JsonStringField(body, "name") == "MonJeu");
+    CHECK(JsonStringField(body, "directory") == "C:\\Jeux\\MonJeu");
+    CHECK(JsonNumberField(body, "id", "-1") == "12");
+    CHECK(JsonStringField(body, "absent").empty());
+    CHECK(JsonNumberField(body, "absent", "0") == "0");
+
+    // Guillemet échappé et saut de ligne.
+    const std::string quoted = R"({"title":"a\"b\nc"})";
+    CHECK(JsonStringField(quoted, "title") == "a\"b\nc");
 }
 
 int main() {
@@ -264,5 +286,6 @@ int main() {
     TestUnknownRouteIs404();
     TestStaticServingAndTraversal();
     TestProjectCreateAndOpen();
+    TestJsonFieldEscapes();
     return testutil::Finish("EditorTests");
 }

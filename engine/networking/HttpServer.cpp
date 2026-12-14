@@ -96,6 +96,48 @@ const char* MimeFor(const std::string& path) {
 
 } // namespace
 
+// --- extraction JSON très simple (les commandes sont de forme fixe) --------
+// Les corps de l'API sont de forme fixe ; ces deux fonctions suffisent et
+// évitent d'embarquer un parseur JSON complet. Les séquences d'échappement
+// (\", \\, \n, \t, \r) sont décodées : sans cela, un chemin Windows reçu du
+// navigateur (« C:\\Jeux\\MonJeu ») serait tronqué à chaque antislash.
+std::string JsonNumberField(const std::string& body, const std::string& key, const std::string& fallback) {
+    const std::string needle = "\"" + key + "\"";
+    const std::size_t k = body.find(needle);
+    if (k == std::string::npos) return fallback;
+    const std::size_t colon = body.find(':', k + needle.size());
+    if (colon == std::string::npos) return fallback;
+    std::size_t i = colon + 1;
+    while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) ++i;
+    std::size_t j = i;
+    while (j < body.size() && (std::isdigit(static_cast<unsigned char>(body[j])) ||
+                               body[j] == '-' || body[j] == '+' || body[j] == '.' ||
+                               body[j] == 'e' || body[j] == 'E'))
+        ++j;
+    return j > i ? body.substr(i, j - i) : fallback;
+}
+
+std::string JsonStringField(const std::string& body, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    const std::size_t k = body.find(needle);
+    if (k == std::string::npos) return {};
+    const std::size_t colon = body.find(':', k + needle.size());
+    if (colon == std::string::npos) return {};
+    const std::size_t open = body.find('"', colon);
+    if (open == std::string::npos) return {};
+    std::string out;
+    for (std::size_t i = open + 1; i < body.size(); ++i) {
+        if (body[i] == '\\' && i + 1 < body.size()) {
+            const char e = body[++i];
+            out += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+            continue;
+        }
+        if (body[i] == '"') return out;
+        out += body[i];
+    }
+    return {};
+}
+
 std::string JsonEscape(const std::string& value) {
     std::string out;
     out.reserve(value.size() + 8);
@@ -305,5 +347,6 @@ void HttpServer::HandleConnection(std::intptr_t fdRaw) {
         ::send(fd, response.body.data(), static_cast<int>(response.body.size()), kSendFlags);
     }
 }
+
 
 } // namespace zenigh

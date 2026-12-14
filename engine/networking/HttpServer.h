@@ -68,5 +68,9 @@ private:
 
 // Échappement JSON minimal, utilisé par l'API de l'éditeur.
 std::string JsonEscape(const std::string& value);
+// Extraction d'un champ string/nombre d'un corps JSON de forme fixe.
+std::string JsonStringField(const std::string& body, const std::string& key);
+std::string JsonNumberField(const std::string& body, const std::string& key,
+                            const std::string& fallback);
 
 } // namespace zenigh

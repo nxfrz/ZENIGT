@@ -287,6 +287,72 @@ void EditorServer::Advance(double dt) {
     Runtime().FixedStep(dt);
 }
 
+std::string EditorServer::SnapshotDir() {
+    if (m_snapshotDir.empty()) {
+        std::error_code ec;
+        const std::filesystem::path dir =
+            std::filesystem::temp_directory_path(ec) / "zenigh_history";
+        std::filesystem::create_directories(dir, ec);
+        m_snapshotDir = dir.string();
+    }
+    return m_snapshotDir;
+}
+
+void EditorServer::TrimHistory(std::deque<std::string>& stack) {
+    std::error_code ec;
+    // 50 pas en arrière suffisent largement et bornent l'espace disque.
+    while (stack.size() > 50) {
+        std::filesystem::remove(stack.front(), ec);
+        stack.pop_front();
+    }
+}
+
+void EditorServer::PushUndo() {
+    if (!m_runtime) return;
+    const std::string dir = SnapshotDir();
+    if (dir.empty()) return;
+    const std::string path = dir + "/snap_" + std::to_string(m_snapshotSeq++) + ".zscene";
+    if (!m_runtime->GetScene().Save(path)) return;
+    m_undo.push_back(path);
+    TrimHistory(m_undo);
+    // Une nouvelle action invalide la branche « rétablir ».
+    std::error_code ec;
+    for (const std::string& stale : m_redo) std::filesystem::remove(stale, ec);
+    m_redo.clear();
+}
+
+bool EditorServer::Undo() {
+    if (m_undo.empty() || !m_runtime) return false;
+    const std::string target = m_undo.back();
+    m_undo.pop_back();
+    const std::string current =
+        SnapshotDir() + "/snap_" + std::to_string(m_snapshotSeq++) + ".zscene";
+    if (m_runtime->GetScene().Save(current)) {
+        m_redo.push_back(current);
+        TrimHistory(m_redo);
+    }
+    if (!m_runtime->LoadScene(target)) return false;
+    std::error_code ec;
+    std::filesystem::remove(target, ec);
+    return true;
+}
+
+bool EditorServer::Redo() {
+    if (m_redo.empty() || !m_runtime) return false;
+    const std::string target = m_redo.back();
+    m_redo.pop_back();
+    const std::string current =
+        SnapshotDir() + "/snap_" + std::to_string(m_snapshotSeq++) + ".zscene";
+    if (m_runtime->GetScene().Save(current)) {
+        m_undo.push_back(current);
+        TrimHistory(m_undo);
+    }
+    if (!m_runtime->LoadScene(target)) return false;
+    std::error_code ec;
+    std::filesystem::remove(target, ec);
+    return true;
+}
+
 bool EditorServer::IsRunning() const noexcept { return m_http && m_http->IsRunning(); }
 std::uint16_t EditorServer::Port() const noexcept { return m_http ? m_http->Port() : 0; }
 std::uint64_t EditorServer::RequestCount() const { return m_http ? m_http->RequestCount() : 0; }
@@ -314,6 +380,16 @@ void EditorServer::Stop() {
         m_http->Stop();
         m_http.reset();
     }
+}
+
+// L'interface ne manipule que l'indice de l'entité (stable à l'écran). On le
+// retraduit ici en EntityId vivant ; un indice périmé ne fait rien plutôt que
+// de toucher une entité recyclée.
+static EntityId EntityFromIndex(const Scene& scene, int index) {
+    for (const EntityId id : scene.Entities()) {
+        if (static_cast<int>(id.index) == index) return id;
+    }
+    return EntityId{};
 }
 
 void EditorServer::RegisterRoutes() {
@@ -363,10 +439,14 @@ void EditorServer::RegisterRoutes() {
         GameRuntime& rt = Runtime();
         const std::string name = JsonStringField(body, "name");
         const int primitive = std::atoi(JsonNumberField(body, "primitive", "0").c_str());
+        PushUndo();
         Entity e = rt.GetScene().CreateEntity(name.empty() ? "Entité" : name);
-        MeshRendererComponent mesh;
-        mesh.primitive = static_cast<PrimitiveType>(std::clamp(primitive, 0, 4));
-        rt.GetScene().GetWorld().Add(e.Id(), mesh);
+        // primitive < 0 : entité vide (lumière, caméra, point de script…)
+        if (primitive >= 0) {
+            MeshRendererComponent mesh;
+            mesh.primitive = static_cast<PrimitiveType>(std::clamp(primitive, 0, 4));
+            rt.GetScene().GetWorld().Add(e.Id(), mesh);
+        }
         HttpServer::Response r;
         r.body = SceneJson();
         return r;
@@ -389,6 +469,9 @@ void EditorServer::RegisterRoutes() {
 
     // Transform : {"id":N,"x":..,"y":..,"z":..,"rx":..,"ry":..,"rz":..,"sx":..,"sy":..,"sz":..}
     route("/api/entity/transform", [this](const std::string&, const std::string& body) {
+        // Pendant un glissement la souris envoie des dizaines de positions : on
+        // n'empile qu'un instantané, à la fin du geste (history=1).
+        if (JsonNumberField(body, "history", "1") != "0") PushUndo();
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
         for (EntityId e : rt.GetScene().Entities()) {
@@ -412,6 +495,327 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Attacher un script : {"id":N,"source":"..."}
+    // ------------------------------------------------------------------
+    // Édition structurée : nom, duplication, hiérarchie, composants.
+    // Chaque mutation enregistre un instantané pour l'historique (Ctrl+Z).
+    // ------------------------------------------------------------------
+    route("/api/entity/rename", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        const EntityId id = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        const std::string name = JsonStringField(body, "name");
+        HttpServer::Response r;
+        if (id.IsNull() || name.empty()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité ou nom invalide\"}";
+            return r;
+        }
+        PushUndo();
+        if (auto* n = scene.GetWorld().Get<NameComponent>(id)) n->name = name;
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/entity/duplicate", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        const EntityId id = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        HttpServer::Response r;
+        if (id.IsNull()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité inconnue\"}";
+            return r;
+        }
+        PushUndo();
+        // Instantiate copie les composants et les descendants sous le parent.
+        Entity copy = scene.Instantiate(scene.Wrap(id));
+        if (auto* n = scene.GetWorld().Get<NameComponent>(copy.Id())) n->name += " (copie)";
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/entity/parent", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        const EntityId child = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        const EntityId parent =
+            EntityFromIndex(scene, std::atoi(JsonNumberField(body, "parent", "0").c_str()));
+        HttpServer::Response r;
+        if (child.IsNull()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité inconnue\"}";
+            return r;
+        }
+        PushUndo();
+        scene.SetParent(child, parent);
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/component/add", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        World& world = scene.GetWorld();
+        const EntityId id = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        const std::string type = JsonStringField(body, "type");
+        HttpServer::Response r;
+        if (id.IsNull()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité inconnue\"}";
+            return r;
+        }
+        PushUndo();
+        bool ok = true;
+        if (type == "mesh") {
+            MeshRendererComponent mesh;
+            mesh.primitive = static_cast<PrimitiveType>(
+                std::clamp(std::atoi(JsonNumberField(body, "primitive", "0").c_str()), 0, 4));
+            world.Add(id, mesh);
+        } else if (type == "light") {
+            LightComponent light;
+            light.type = static_cast<LightType>(
+                std::clamp(std::atoi(JsonNumberField(body, "lightType", "0").c_str()), 0, 1));
+            world.Add(id, light);
+        } else if (type == "camera") {
+            world.Add(id, CameraComponent{});
+        } else if (type == "box") {
+            world.Add(id, BoxCollider{});
+        } else if (type == "sphere") {
+            world.Add(id, SphereCollider{});
+        } else if (type == "capsule") {
+            world.Add(id, CapsuleCollider{});
+        } else if (type == "body") {
+            world.Add(id, RigidBody{});
+        } else {
+            ok = false;
+        }
+        if (!ok) {
+            // Rien n'a changé : l'instantané pris juste avant est inutile.
+            if (!m_undo.empty()) m_undo.pop_back();
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"type de composant inconnu\"}";
+            return r;
+        }
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/component/remove", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        World& world = scene.GetWorld();
+        const EntityId id = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        const std::string type = JsonStringField(body, "type");
+        HttpServer::Response r;
+        if (id.IsNull()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité inconnue\"}";
+            return r;
+        }
+        const bool present =
+            (type == "mesh" && world.Has<MeshRendererComponent>(id)) ||
+            (type == "light" && world.Has<LightComponent>(id)) ||
+            (type == "camera" && world.Has<CameraComponent>(id)) ||
+            (type == "box" && world.Has<BoxCollider>(id)) ||
+            (type == "sphere" && world.Has<SphereCollider>(id)) ||
+            (type == "capsule" && world.Has<CapsuleCollider>(id)) ||
+            (type == "body" && world.Has<RigidBody>(id)) ||
+            (type == "script" && world.Has<ScriptComponent>(id));
+        if (!present) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"composant absent ou type inconnu\"}";
+            return r;
+        }
+        PushUndo();
+        bool ok = true;
+        if (type == "mesh") world.Remove<MeshRendererComponent>(id);
+        else if (type == "light") world.Remove<LightComponent>(id);
+        else if (type == "camera") world.Remove<CameraComponent>(id);
+        else if (type == "box") world.Remove<BoxCollider>(id);
+        else if (type == "sphere") world.Remove<SphereCollider>(id);
+        else if (type == "capsule") world.Remove<CapsuleCollider>(id);
+        else if (type == "body") world.Remove<RigidBody>(id);
+        else if (type == "script") world.Remove<ScriptComponent>(id);
+        else ok = false;
+        if (!ok && !m_undo.empty()) m_undo.pop_back();
+        r.body = ok ? SceneJson() : std::string("{\"ok\":false,\"error\":\"type inconnu\"}");
+        if (!ok) r.status = 400;
+        return r;
+    });
+
+    // Modifie un composant existant. Les champs absents gardent leur valeur :
+    // l'interface n'envoie que ce que l'utilisateur vient de changer.
+    route("/api/component/update", [this](const std::string&, const std::string& body) {
+        Scene& scene = Runtime().GetScene();
+        World& world = scene.GetWorld();
+        const EntityId id = EntityFromIndex(scene, std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        const std::string type = JsonStringField(body, "type");
+        HttpServer::Response r;
+        if (id.IsNull()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"entité inconnue\"}";
+            return r;
+        }
+        auto num = [&body](const char* key, float fallback) {
+            return std::strtof(JsonNumberField(body, key, std::to_string(fallback)).c_str(), nullptr);
+        };
+        // On vérifie que le composant existe avant de prendre un instantané :
+        // sinon une requête refusée laisserait une entrée d'historique vide et
+        // viderait la pile « rétablir » sans raison.
+        const bool present =
+            (type == "mesh" && world.Has<MeshRendererComponent>(id)) ||
+            (type == "light" && world.Has<LightComponent>(id)) ||
+            (type == "camera" && world.Has<CameraComponent>(id)) ||
+            (type == "box" && world.Has<BoxCollider>(id)) ||
+            (type == "sphere" && world.Has<SphereCollider>(id)) ||
+            (type == "capsule" && world.Has<CapsuleCollider>(id)) ||
+            (type == "body" && world.Has<RigidBody>(id));
+        if (!present) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"composant absent ou type inconnu\"}";
+            return r;
+        }
+        bool changed = false;
+        PushUndo();
+        if (type == "mesh") {
+            if (auto* m = world.Get<MeshRendererComponent>(id)) {
+                m->material.baseColor.x = num("r", m->material.baseColor.x);
+                m->material.baseColor.y = num("g", m->material.baseColor.y);
+                m->material.baseColor.z = num("b", m->material.baseColor.z);
+                m->material.roughness = std::clamp(num("roughness", m->material.roughness), 0.0f, 1.0f);
+                m->material.metallic = std::clamp(num("metallic", m->material.metallic), 0.0f, 1.0f);
+                m->material.emission.x = num("er", m->material.emission.x);
+                m->material.emission.y = num("eg", m->material.emission.y);
+                m->material.emission.z = num("eb", m->material.emission.z);
+                m->material.texture = JsonStringField(body, "texture");
+                m->primitive = static_cast<PrimitiveType>(
+                    std::clamp(std::atoi(JsonNumberField(body, "primitive",
+                                                         std::to_string(static_cast<int>(m->primitive))).c_str()),
+                               0, 4));
+                m->visible = num("visible", m->visible ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "light") {
+            if (auto* l = world.Get<LightComponent>(id)) {
+                l->type = static_cast<LightType>(std::clamp(
+                    std::atoi(JsonNumberField(body, "lightType", std::to_string(static_cast<int>(l->type))).c_str()),
+                    0, 1));
+                l->color.x = num("r", l->color.x);
+                l->color.y = num("g", l->color.y);
+                l->color.z = num("b", l->color.z);
+                l->intensity = std::max(0.0f, num("intensity", l->intensity));
+                l->range = std::max(0.01f, num("range", l->range));
+                l->direction.x = num("dx", l->direction.x);
+                l->direction.y = num("dy", l->direction.y);
+                l->direction.z = num("dz", l->direction.z);
+                l->enabled = num("enabled", l->enabled ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "camera") {
+            if (auto* c = world.Get<CameraComponent>(id)) {
+                c->fovYDegrees = std::clamp(num("fov", c->fovYDegrees), 10.0f, 140.0f);
+                c->nearZ = std::max(0.001f, num("near", c->nearZ));
+                c->farZ = std::max(c->nearZ + 0.1f, num("far", c->farZ));
+                c->active = num("active", c->active ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "box") {
+            if (auto* b = world.Get<BoxCollider>(id)) {
+                b->halfExtents.x = std::max(0.01f, num("hx", b->halfExtents.x));
+                b->halfExtents.y = std::max(0.01f, num("hy", b->halfExtents.y));
+                b->halfExtents.z = std::max(0.01f, num("hz", b->halfExtents.z));
+                b->isTrigger = num("trigger", b->isTrigger ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "sphere") {
+            if (auto* sp = world.Get<SphereCollider>(id)) {
+                sp->radius = std::max(0.01f, num("radius", sp->radius));
+                sp->isTrigger = num("trigger", sp->isTrigger ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "capsule") {
+            if (auto* cap = world.Get<CapsuleCollider>(id)) {
+                cap->halfHeight = std::max(0.01f, num("halfHeight", cap->halfHeight));
+                cap->radius = std::max(0.01f, num("radius", cap->radius));
+                cap->isTrigger = num("trigger", cap->isTrigger ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        } else if (type == "body") {
+            if (auto* rb = world.Get<RigidBody>(id)) {
+                rb->mass = std::max(0.01f, num("mass", rb->mass));
+                rb->useGravity = num("gravity", rb->useGravity ? 1.0f : 0.0f) > 0.5f;
+                rb->isStatic = num("static", rb->isStatic ? 1.0f : 0.0f) > 0.5f;
+                rb->restitution = std::clamp(num("restitution", rb->restitution), 0.0f, 1.0f);
+                rb->friction = std::clamp(num("friction", rb->friction), 0.0f, 1.0f);
+                rb->lockRotation = num("lockRotation", rb->lockRotation ? 1.0f : 0.0f) > 0.5f;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            if (!m_undo.empty()) m_undo.pop_back();
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"composant absent ou type inconnu\"}";
+            return r;
+        }
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/history/push", [this](const std::string&, const std::string&) {
+        PushUndo();
+        HttpServer::Response r;
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/history/undo", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        if (!Undo()) {
+            r.status = 409;
+            r.body = "{\"ok\":false,\"error\":\"rien à annuler\"}";
+            return r;
+        }
+        r.body = SceneJson();
+        return r;
+    });
+
+    route("/api/history/redo", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        if (!Redo()) {
+            r.status = 409;
+            r.body = "{\"ok\":false,\"error\":\"rien à rétablir\"}";
+            return r;
+        }
+        r.body = SceneJson();
+        return r;
+    });
+
+    // Fichiers du projet : le panneau « Assets » de l'éditeur.
+    route("/api/assets", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        std::string json = "{\"root\":\"\",\"files\":[]}";
+        if (m_project && m_project->IsOpen()) {
+            const std::filesystem::path root = m_project->Directory();
+            json = "{\"root\":\"" + JsonEscape(root.generic_string()) + "\",\"files\":[";
+            bool first = true;
+            std::error_code ec;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                     root, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                if (ec) break;
+                if (!entry.is_regular_file(ec)) continue;
+                const std::filesystem::path& file = entry.path();
+                const std::string ext = file.extension().string();
+                const std::string rel = std::filesystem::relative(file, root, ec).generic_string();
+                if (rel.empty() || rel.rfind(".zenigh_history", 0) == 0) continue;
+                if (!first) json += ',';
+                first = false;
+                json += "{\"name\":\"" + JsonEscape(file.filename().string()) + "\",\"path\":\"" +
+                        JsonEscape(rel) + "\",\"ext\":\"" + JsonEscape(ext) +
+                        "\",\"size\":" + std::to_string(entry.file_size(ec)) + "}";
+            }
+            json += "]}";
+        } else {
+            json = "{\"root\":\"\",\"files\":[]}";
+        }
+        r.body = json;
+        return r;
+    });
+
     route("/api/script/attach", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
@@ -464,15 +868,24 @@ void EditorServer::RegisterRoutes() {
     // Sauvegarde / chargement
     route("/api/scene/save", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
-        const std::string path = JsonStringField(body, "path");
+        std::string path = JsonStringField(body, "path");
+        // Sans chemin explicite on enregistre la scène principale du projet :
+        // c'est ce qu'attend le bouton « Enregistrer la scène ».
+        if (path.empty() && m_project && m_project->IsOpen()) {
+            path = m_project->MainScenePath().string();
+        }
         const bool ok = !path.empty() && rt.GetScene().Save(path);
         HttpServer::Response r;
-        r.body = std::string("{\"ok\":") + (ok ? "true" : "false") + "}";
+        r.body = std::string("{\"ok\":") + (ok ? "true" : "false") +
+                 ",\"path\":\"" + JsonEscape(path) + "\"}";
         return r;
     });
     route("/api/scene/load", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
-        const std::string path = JsonStringField(body, "path");
+        std::string path = JsonStringField(body, "path");
+        if (path.empty() && m_project && m_project->IsOpen()) {
+            path = m_project->MainScenePath().string();
+        }
         const bool loaded = !path.empty() && rt.LoadScene(path);
         HttpServer::Response r;
         r.body = SceneJson();
@@ -715,9 +1128,16 @@ std::string EditorServer::SceneJson() const {
         const auto* light = world.Get<LightComponent>(id);
         const auto* camera = world.Get<CameraComponent>(id);
         const auto* script = world.Get<ScriptComponent>(id);
+        const auto* parent = world.Get<ParentComponent>(id);
+        const auto* box = world.Get<BoxCollider>(id);
+        const auto* sphere = world.Get<SphereCollider>(id);
+        const auto* capsule = world.Get<CapsuleCollider>(id);
+        const auto* body = world.Get<RigidBody>(id);
         if (!first) out << ',';
         first = false;
         out << "{\"id\":" << id.index << ",\"name\":\"" << JsonEscape(name ? name->name : "?") << '"';
+        if (parent) out << ",\"parent\":" << parent->parent.index;
+        else out << ",\"parent\":0";
         if (transform) {
             out << ",\"position\":[" << transform->position.x << ',' << transform->position.y << ','
                 << transform->position.z << ']';
@@ -732,19 +1152,56 @@ std::string EditorServer::SceneJson() const {
                 << mesh->material.baseColor.y << ',' << mesh->material.baseColor.z << ']'
                 << ",\"roughness\":" << mesh->material.roughness
                 << ",\"metallic\":" << mesh->material.metallic
+                << ",\"emission\":[" << mesh->material.emission.x << ','
+                << mesh->material.emission.y << ',' << mesh->material.emission.z << ']'
+                << ",\"texture\":\"" << JsonEscape(mesh->material.texture) << '"'
                 << ",\"visible\":" << (mesh->visible ? "true" : "false") << '}';
         }
         if (light) {
             out << ",\"light\":{\"type\":" << static_cast<int>(light->type)
                 << ",\"intensity\":" << light->intensity
+                << ",\"range\":" << light->range
+                << ",\"direction\":[" << light->direction.x << ',' << light->direction.y << ','
+                << light->direction.z << ']'
+                << ",\"enabled\":" << (light->enabled ? "true" : "false")
                 << ",\"color\":[" << light->color.x << ',' << light->color.y << ','
                 << light->color.z << "]}";
         }
-        if (camera) out << ",\"camera\":{\"active\":" << (camera->active ? "true" : "false") << '}';
+        if (camera) {
+            out << ",\"camera\":{\"active\":" << (camera->active ? "true" : "false")
+                << ",\"fov\":" << camera->fovYDegrees << ",\"near\":" << camera->nearZ
+                << ",\"far\":" << camera->farZ << '}';
+        }
+        if (box) {
+            out << ",\"box\":{\"halfExtents\":[" << box->halfExtents.x << ','
+                << box->halfExtents.y << ',' << box->halfExtents.z << "]"
+                << ",\"trigger\":" << (box->isTrigger ? "true" : "false") << '}';
+        }
+        if (sphere) {
+            out << ",\"sphere\":{\"radius\":" << sphere->radius
+                << ",\"trigger\":" << (sphere->isTrigger ? "true" : "false") << '}';
+        }
+        if (capsule) {
+            out << ",\"capsule\":{\"halfHeight\":" << capsule->halfHeight
+                << ",\"radius\":" << capsule->radius
+                << ",\"trigger\":" << (capsule->isTrigger ? "true" : "false") << '}';
+        }
+        if (body) {
+            out << ",\"body\":{\"mass\":" << body->mass
+                << ",\"gravity\":" << (body->useGravity ? "true" : "false")
+                << ",\"static\":" << (body->isStatic ? "true" : "false")
+                << ",\"restitution\":" << body->restitution
+                << ",\"friction\":" << body->friction
+                << ",\"lockRotation\":" << (body->lockRotation ? "true" : "false") << '}';
+        }
         if (script) out << ",\"script\":\"" << JsonEscape(script->scriptPath) << '"';
         out << '}';
     }
-    out << "]}";
+    out << "],";
+    // Projet ouvert : le navigateur affiche son nom et les fichiers disponibles.
+    out << "\"project\":" << (m_project && m_project->IsOpen() ? ProjectJson() : std::string("null"));
+    out << ",\"history\":{\"undo\":" << m_undo.size() << ",\"redo\":" << m_redo.size() << "}";
+    out << '}';
     return out.str();
 }
 

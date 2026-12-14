@@ -211,7 +211,8 @@ bool Scene::Save(const std::string& path) const {
                 << m->material.baseColor.z << '\t' << m->material.roughness << '\t'
                 << m->material.metallic << '\t' << m->material.emission.x << '\t'
                 << m->material.emission.y << '\t' << m->material.emission.z << '\t'
-                << BoolStr(m->visible) << '\t' << Sanitize(m->meshPath) << '\n';
+                << BoolStr(m->visible) << '\t' << Sanitize(m->meshPath) << '\t'
+                << Sanitize(m->material.texture) << '\n';
         }
         if (const auto* l = m_world.Get<LightComponent>(id)) {
             out << "L\t" << saveId << '\t' << static_cast<int>(l->type) << '\t'
@@ -312,8 +313,10 @@ bool Scene::Load(const std::string& path) {
             entities.push_back(std::move(e));
         } else if (kind == "M") {
             // kind + id + primitive + 3 baseColor + roughness + metallic
-            // + 3 emission + visible + meshPath = 13 colonnes
-            if (f.size() != 13) return fail("ligne rendu invalide");
+            // + 3 emission + visible + meshPath = 13 colonnes, plus une 14e
+            // facultative (texture) pour rester compatible avec les scènes
+            // enregistrées avant l'ajout des textures.
+            if (f.size() != 13 && f.size() != 14) return fail("ligne rendu invalide");
             RawMesh m;
             int prim = 0;
             if (!ParseInt(f[1], m.id) || !ParseInt(f[2], prim)) return fail("identifiant rendu invalide");
@@ -324,6 +327,7 @@ bool Scene::Load(const std::string& path) {
                 !ParseVec3(f[8], f[9], f[10], m.material.emission) || !ParseBool(f[11], m.visible))
                 return fail("nombre invalide (rendu)");
             m.meshPath = f[12];
+            if (f.size() == 14) m.material.texture = f[13];
             meshes.push_back(std::move(m));
         } else if (kind == "L") {
             if (f.size() != 12) return fail("ligne lumière invalide");

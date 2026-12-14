@@ -40,10 +40,40 @@ Créer un projet appelle `Project::Create` côté moteur : dossiers `Scenes`,
 moteur et le navigateur **entre directement dans l'éditeur** — aucun
 redémarrage, aucune étape intermédiaire.
 
-`/editor.html` est l'éditeur : barre de menus, barre d'outils, arbre de scène,
-système de fichiers, viewport, inspecteur, console ZenScript et barre d'état.
-Les entités se sélectionnent dans l'arbre ; transform, suppression et
-duplication passent par l'API.
+`/editor.html` est l'éditeur : barre de menus, barre d'outils, hiérarchie,
+assets, viewport, inspecteur par composants, console ZenScript et barre d'état.
+
+### Viewport (carte graphique)
+
+Le viewport est rendu **sur la carte graphique du navigateur** (WebGL) à partir
+de l'état envoyé par le moteur : lumières directionnelles et ponctuelles,
+ombres portées, matériaux métal-rugosité, textures procédurales (damier,
+briques, grille, bois), ciel et brouillard. Le moteur reste seul maître de la
+scène ; le navigateur ne fait que la dessiner. Si WebGL n'est pas disponible,
+l'éditeur bascule automatiquement sur le rendu logiciel du serveur.
+
+Navigation : bouton droit pour orbiter, Maj + bouton gauche pour déplacer la
+vue, molette pour le zoom, `F` pour cadrer la sélection, double-clic sur une
+ligne de la hiérarchie pour la cadrer.
+
+### Outils de transformation
+
+`Q` sélection, `W` déplacement, `E` rotation, `R` échelle. Les gizmos se
+saisissent directement à la souris ; les maths de projection, de sélection au
+rayon et de glissement sur un axe sont isolées dans `web/viewmath.js` et
+testées sans navigateur (`node tests/web/viewmath.test.mjs`, exécuté aussi en
+CI).
+
+### Inspecteur et historique
+
+L'inspecteur affiche un bloc par composant : transform, rendu (forme, couleur,
+rugosité, métal, émission, texture, visibilité), lumière, caméra, colliders
+boîte/sphère/capsule, corps rigide et script. On ajoute un composant via le
+menu « ＋ Composant » et on le retire d'un clic.
+
+Toute modification passe par `/api/component/*` et empile un instantané côté
+moteur : `Ctrl+Z` annule, `Ctrl+Y` rétablit (50 pas). Copier-coller une entité :
+`Ctrl+D`. Les entités se réorganisent par glisser-déposer dans la hiérarchie.
 
 ### Développer dans l'appli
 

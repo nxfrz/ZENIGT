@@ -45,6 +45,23 @@ système de fichiers, viewport, inspecteur, console ZenScript et barre d'état.
 Les entités se sélectionnent dans l'arbre ; transform, suppression et
 duplication passent par l'API.
 
+### Développer dans l'appli
+
+Le dock du bas a trois onglets : **Console** (expression ponctuelle), **Script**
+et **Sortie**.
+
+L'onglet Script est un éditeur de code : on écrit du ZenScript
+(`let`, `function update(dt)`, `setRotation`, `onCollisionEnter`…), on vérifie
+la compilation (Ctrl+Entrée, diagnostics avec ligne et colonne), on attache le
+script à l'entité sélectionnée — il tourne immédiatement dans la simulation —
+puis on l'enregistre dans `<projet>/Scripts/<nom>.zs` via `/api/script/save`.
+
+Le **Hub Windows** (`zenigh_hub`) ne s'arrête plus à « l'éditeur arrive » : le
+bouton « Ouvrir l'éditeur », et la création d'un projet, lancent
+`zenigh_editor_web.exe` (copié à côté du Hub par CMake) et ouvrent son URL. Le
+port est choisi par l'OS et transmis par `--url-file` ; le Hub arrête le serveur
+à sa fermeture. Options associées : `--open-project DIR`, `--url-file PATH`.
+
 - `engine/networking/HttpServer.*` : serveur HTTP minimal (routes, fichiers
   statiques, types MIME, protection contre « .. » dans les chemins).
 - `tools/EditorWeb/` : `EditorServer` (API JSON + viewport PNG encodé à la main,

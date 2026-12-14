@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -29,6 +30,9 @@ int main(int argc, char** argv) {
     zenigh::editorweb::EditorServer::Options options;
     options.webRoot = ZENIGH_EDITOR_WEBROOT;
     options.port = 8080;
+    // Fichier où écrire l'URL réelle : le Hub natif le lit pour ouvrir le
+    // navigateur sur le bon port (qui peut être choisi par l'OS avec --port 0).
+    std::string urlFile;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -40,6 +44,10 @@ int main(int argc, char** argv) {
             options.viewportWidth = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else if (arg == "--projects-dir" && i + 1 < argc) {
             options.projectsDir = argv[++i];
+        } else if (arg == "--open-project" && i + 1 < argc) {
+            options.openProject = argv[++i];
+        } else if (arg == "--url-file" && i + 1 < argc) {
+            urlFile = argv[++i];
         } else if (arg == "--height" && i + 1 < argc) {
             options.viewportHeight = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else if (arg == "--help" || arg == "-h") {
@@ -49,7 +57,9 @@ int main(int argc, char** argv) {
                 "  --webroot DIR   répertoire de l'interface\n"
                 "  --width N       largeur du viewport (défaut 640)\n"
                 "  --height N      hauteur du viewport (défaut 400)\n"
-                "  --projects-dir DIR  dossier des projets (défaut ~/Documents/ZENIGH Projects)\n");
+                "  --projects-dir DIR  dossier des projets (défaut ~/Documents/ZENIGH Projects)\n"
+                "  --open-project DIR  ouvre ce projet au démarrage\n"
+                "  --url-file PATH     écrit l'URL de l'éditeur dans ce fichier\n");
             return 0;
         }
     }
@@ -62,6 +72,12 @@ int main(int argc, char** argv) {
     if (!server.Start(options)) {
         std::fprintf(stderr, "Échec du démarrage de l'éditeur\n");
         return 1;
+    }
+
+    // Le Hub lit ce fichier pour connaître le port réellement ouvert.
+    if (!urlFile.empty()) {
+        std::ofstream file(urlFile, std::ios::trunc);
+        file << "http://localhost:" << server.Port() << "/";
     }
     std::printf("ZENIGH_EDITOR_PORT=%u\n", server.Port());
     std::fflush(stdout);

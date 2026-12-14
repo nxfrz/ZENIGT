@@ -23,6 +23,7 @@ public:
         std::string bindAddress = "0.0.0.0";
         std::string webRoot;                 // répertoire de l'interface
         std::string projectsDir;             // racine des projets (liste du Hub)
+        std::string openProject;             // projet à ouvrir au démarrage
         std::uint16_t viewportWidth = 640;
         std::uint16_t viewportHeight = 400;
     };
@@ -44,6 +45,10 @@ public:
 
     // Initialise une scène de démonstration sans ouvrir de socket (tests, CI).
     void InitForTests();
+
+    // Ouvre un projet (project.zenigh) et charge sa scène principale.
+    // Utilisé au démarrage (--open-project) et par la route /api/project/open.
+    bool OpenProject(const std::string& directory);
 
     // Nombre de requêtes reçues depuis le démarrage.
     std::uint64_t RequestCount() const;

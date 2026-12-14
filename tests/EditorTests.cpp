@@ -277,6 +277,55 @@ static void TestJsonFieldEscapes() {
     CHECK(JsonStringField(quoted, "title") == "a\"b\nc");
 }
 
+// Écrire du code dans l'appli : le script est vérifié, attaché à une entité
+// (donc exécuté par la simulation) puis enregistré dans le projet.
+static void TestScriptAuthoring() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_script";
+    fs::remove_all(root, ec);
+
+    editorweb::EditorServer server;
+    server.InitForTests();
+
+    // Sans projet ouvert, l'enregistrement est refusé proprement.
+    const HttpServer::Response refused =
+        server.HandleApi("POST", "/api/script/save", "{\"source\":\"let a = 1;\",\"name\":\"x\"}");
+    CHECK(refused.status == 400);
+
+    const fs::path project = root / "ScriptsProjet";
+    CHECK(server.OpenProject((project).string()) == false);   // n'existe pas encore
+    const HttpServer::Response created = server.HandleApi(
+        "POST", "/api/project/create",
+        "{\"name\":\"ScriptsProjet\",\"directory\":\"" + project.generic_string() + "\"}");
+    CHECK(created.status == 200);
+
+    // Compilation valide puis invalide.
+    const std::string good = "let spin = 0;\nfunction update(dt) { spin = spin + dt * 60; }";
+    const HttpServer::Response ok =
+        server.HandleApi("POST", "/api/script/check", "{\"source\":\"" + JsonEscape(good) + "\"}");
+    CHECK(Contains(ok.body, "\"ok\":true"));
+    const HttpServer::Response bad = server.HandleApi(
+        "POST", "/api/script/check", "{\"source\":\"function update(dt) { pas une expression( }\"}");
+    CHECK(Contains(bad.body, "\"ok\":false"));
+    CHECK(Contains(bad.body, "\"line\""));
+
+    // Attachement à la première entité de la scène.
+    const std::string firstId = std::to_string(server.Runtime().GetScene().Entities().front().index);
+    const HttpServer::Response attached = server.HandleApi(
+        "POST", "/api/script/attach",
+        "{\"id\":" + firstId + ",\"source\":\"" + JsonEscape(good) + "\"}");
+    CHECK(Contains(attached.body, "\"ok\":true"));
+
+    // Enregistrement dans <projet>/Scripts.
+    const HttpServer::Response saved = server.HandleApi(
+        "POST", "/api/script/save", "{\"source\":\"let a = 1;\",\"name\":\"mon_script\"}");
+    CHECK(Contains(saved.body, "\"ok\":true"));
+    CHECK(fs::exists(project / "Scripts" / "mon_script.zs", ec));
+
+    fs::remove_all(root, ec);
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -287,5 +336,6 @@ int main() {
     TestStaticServingAndTraversal();
     TestProjectCreateAndOpen();
     TestJsonFieldEscapes();
+    TestScriptAuthoring();
     return testutil::Finish("EditorTests");
 }

@@ -68,6 +68,20 @@ function select(id) {
   selectedId = id;
   renderTree();
   renderInspector();
+  updateScriptTarget();
+}
+
+// L'onglet Script indique toujours sur quelle entité le code sera attaché.
+function updateScriptTarget() {
+  const label = $('script-target');
+  const entity = state && state.entities.find((e) => e.id === selectedId);
+  if (entity) {
+    label.textContent = `cible : ${entity.name}`;
+    label.classList.add('ok');
+  } else {
+    label.textContent = 'aucune entité sélectionnée';
+    label.classList.remove('ok');
+  }
 }
 
 // ------------------------------------------------------------------ inspecteur
@@ -183,13 +197,16 @@ function drawGrid() {
 
 // ------------------------------------------------------------------ console
 function log(text, kind) {
-  const out = $('console-out');
-  const line = document.createElement('div');
-  line.className = 'line' + (kind ? ' ' + kind : '');
-  line.textContent = text;
-  out.appendChild(line);
-  while (out.childElementCount > 400) out.removeChild(out.firstChild);
-  out.scrollTop = out.scrollHeight;
+  for (const id of ['console-out', 'console-out-2']) {
+    const out = $(id);
+    if (!out) continue;
+    const line = document.createElement('div');
+    line.className = 'line' + (kind ? ' ' + kind : '');
+    line.textContent = text;
+    out.appendChild(line);
+    while (out.childElementCount > 400) out.removeChild(out.firstChild);
+    out.scrollTop = out.scrollHeight;
+  }
 }
 
 async function evaluateConsole() {
@@ -322,6 +339,124 @@ const actions = {
   'help-script': () => log('ZenScript : onCollisionEnter/Stay/Exit, 35 natifs, isKeyDown. Essayez dans la console : 2+2, sin(0.5), random().', 'ok'),
 };
 
+// ------------------------------------------------------------------ script
+const SCRIPT_EXAMPLE = `// Tourne la cible autour de l'axe Y.
+let spin = 0;
+function update(dt) {
+    spin = spin + dt * 60;
+    setRotation(0, spin, 0);
+}`;
+
+function updateGutter() {
+  const source = $('script-source');
+  const lines = source.value.split('\n').length;
+  let g = '';
+  for (let i = 1; i <= Math.max(lines, 1); i += 1) g += i + '\n';
+  const gutter = $('script-gutter');
+  gutter.textContent = g;
+  gutter.scrollTop = source.scrollTop;
+}
+
+function setScriptState(text, kind) {
+  const el = $('script-state');
+  el.textContent = text;
+  el.className = 'script-state' + (kind ? ' ' + kind : '');
+}
+
+function showDiagnostics(diagnostics) {
+  const box = $('script-diag');
+  box.innerHTML = '';
+  if (!diagnostics || !diagnostics.length) {
+    const p = document.createElement('p');
+    p.className = 'diag-ok';
+    p.textContent = 'Aucune erreur. Le script peut être attaché.';
+    box.appendChild(p);
+    return;
+  }
+  for (const d of diagnostics) {
+    const span = document.createElement('span');
+    span.className = 'diag-line diag-err';
+    span.textContent = `${d.line}:${d.column} — ${d.message}`;
+    box.appendChild(span);
+  }
+}
+
+async function checkScript() {
+  const source = $('script-source').value;
+  try {
+    const result = await api('/api/script/check', { source });
+    if (result.ok) {
+      setScriptState('compile ✔', 'ok');
+      showDiagnostics([]);
+    } else {
+      setScriptState('erreurs de compilation', 'bad');
+      showDiagnostics(result.diagnostics && result.diagnostics.length
+        ? result.diagnostics
+        : [{ line: 0, column: 0, message: 'échec de compilation' }]);
+    }
+    return result.ok;
+  } catch (err) {
+    setScriptState('vérification impossible', 'bad');
+    log('erreur : ' + err.message, 'error');
+    return false;
+  }
+}
+
+async function attachScript() {
+  if (selectedId === null) {
+    setScriptState('sélectionnez une entité', 'bad');
+    return;
+  }
+  if (!(await checkScript())) return;
+  try {
+    const result = await api('/api/script/attach', {
+      id: selectedId,
+      source: $('script-source').value,
+    });
+    if (result.ok) {
+      setScriptState('script actif', 'ok');
+      const entity = state.entities.find((e) => e.id === selectedId);
+      log(`script attaché à « ${entity ? entity.name : selectedId} »`, 'ok');
+      await refreshScene(true);
+      maybeRender();
+    } else {
+      setScriptState('attachement refusé', 'bad');
+      showDiagnostics([{ line: 0, column: 0, message: result.error || 'erreur' }]);
+    }
+  } catch (err) {
+    setScriptState('attachement impossible', 'bad');
+    log('erreur : ' + err.message, 'error');
+  }
+}
+
+async function saveScript() {
+  const name = ($('script-name').value || 'script').trim();
+  try {
+    const result = await api('/api/script/save', { source: $('script-source').value, name });
+    log(`script enregistré : ${result.path}`, 'ok');
+    setScriptState('enregistré dans le projet', 'ok');
+  } catch (err) {
+    setScriptState('enregistrement impossible', 'bad');
+    log('erreur : ' + err.message + ' (un projet doit être ouvert)', 'error');
+  }
+}
+
+function insertScriptExample() {
+  $('script-source').value = SCRIPT_EXAMPLE;
+  updateGutter();
+  setScriptState('exemple chargé');
+}
+
+function switchTab(name) {
+  for (const tab of document.querySelectorAll('.tab-btn')) {
+    tab.classList.toggle('active', tab.dataset.tab === name);
+  }
+  for (const pane of document.querySelectorAll('.pane')) {
+    pane.hidden = pane.dataset.pane !== name;
+  }
+  if (name === 'script') updateGutter();
+}
+
 // ------------------------------------------------------------------ démarrage
 async function boot() {
   state = await api('/api/scene');
@@ -379,14 +514,34 @@ async function boot() {
   $('console-in').addEventListener('keydown', (e) => { if (e.key === 'Enter') evaluateConsole(); });
   $('btn-clear').addEventListener('click', () => { $('console-out').innerHTML = ''; });
 
-  // Onglets console
+  // Onglets du dock bas : Console, Script, Sortie
   for (const tab of document.querySelectorAll('.tab-btn')) {
-    tab.addEventListener('click', () => {
-      for (const other of document.querySelectorAll('.tab-btn')) other.classList.toggle('active', other === tab);
-      // Un seul flux pour l'instant : l'onglet « Sortie » garde le même journal.
-      $('console-bar').style.display = tab.dataset.tab === 'console' ? 'flex' : 'none';
-    });
+    tab.addEventListener('click', () => switchTab(tab.dataset.tab));
   }
+
+  // Éditeur de script
+  $('btn-check').addEventListener('click', checkScript);
+  $('btn-attach').addEventListener('click', attachScript);
+  $('btn-save-script').addEventListener('click', saveScript);
+  $('btn-example').addEventListener('click', insertScriptExample);
+  const source = $('script-source');
+  source.addEventListener('input', () => { updateGutter(); setScriptState(''); });
+  source.addEventListener('scroll', () => { $('script-gutter').scrollTop = source.scrollTop; });
+  source.addEventListener('keydown', (event) => {
+    // Tab insère une indentation au lieu de quitter le champ.
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const start = source.selectionStart;
+      const end = source.selectionEnd;
+      source.value = source.value.slice(0, start) + '    ' + source.value.slice(end);
+      source.selectionStart = source.selectionEnd = start + 4;
+      updateGutter();
+    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      checkScript();
+    }
+  });
+  updateGutter();
 
   $('auto-render').addEventListener('change', maybeRender);
   $('show-grid').addEventListener('change', drawGrid);

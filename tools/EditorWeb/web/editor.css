@@ -365,6 +365,76 @@ legend {
 .console-input input { flex: 1; font-family: var(--mono); font-size: 12px; }
 .console-input .prompt { color: var(--accent-2); font-family: var(--mono); }
 
+/* --- Éditeur de script -------------------------------------------------- */
+
+.pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane[hidden] { display: none; }
+
+.script-target { font-size: 11.5px; color: var(--text-mute); margin-right: 8px; }
+.script-target.ok { color: var(--accent-2); }
+
+.script-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.script-name { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-mute); }
+.script-name input { width: 130px; padding: 3px 7px; font-family: var(--mono); font-size: 11.5px; }
+.script-state { font-size: 11.5px; color: var(--text-mute); }
+.script-state.ok { color: var(--ok); }
+.script-state.bad { color: var(--bad); }
+
+.script-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 260px; }
+.script-editor { display: flex; min-height: 0; background: #0b0f14; border-left: 1px solid var(--line); }
+.gutter {
+  padding: 8px 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-mute);
+  text-align: right;
+  background: #0d1117;
+  border-right: 1px solid var(--line-soft);
+  user-select: none;
+  white-space: pre;
+  overflow: hidden;
+}
+#script-source {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 8px 10px;
+  background: #0b0f14;
+  color: #d7e2f0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 4;
+  overflow: auto;
+}
+#script-source::placeholder { color: #4a5566; }
+
+.script-diag {
+  border-left: 1px solid var(--line);
+  padding: 8px 10px;
+  overflow-y: auto;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.script-diag .diag-hint { margin: 0; color: var(--text-mute); font-family: inherit; }
+.script-diag .diag-ok { color: var(--ok); }
+.script-diag .diag-err { color: var(--bad); }
+.script-diag .diag-line { display: block; margin-bottom: 3px; }
+
 /* --- Barre d'état ------------------------------------------------------ */
 
 .statusbar {

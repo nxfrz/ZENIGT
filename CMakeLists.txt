@@ -43,6 +43,10 @@ if(WIN32 AND ZENIGH_BUILD_TOOLS)
   else()
     target_link_options(zenigh_hub PRIVATE -municode -mwindows -static)
   endif()
+  # Le Hub lance l'éditeur : le serveur doit être livré à côté de lui.
+  add_custom_command(TARGET zenigh_hub POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:zenigh_editor_web> $<TARGET_FILE_DIR:zenigh_hub>)
 endif()
 
 if(ZENIGH_BUILD_EDITOR)

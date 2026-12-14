@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 #include <sstream>
 
@@ -288,6 +289,8 @@ std::uint64_t EditorServer::RequestCount() const { return m_http ? m_http->Reque
 bool EditorServer::Start(const Options& options) {
     m_options = options;
     Runtime();                                        // scène de démo prête
+    // Le Hub peut demander l'ouverture directe d'un projet (accès au moteur).
+    if (!m_options.openProject.empty()) OpenProject(m_options.openProject);
     m_http = std::make_unique<HttpServer>();
     if (!m_options.webRoot.empty()) m_http->SetStaticDirectory(m_options.webRoot);
     RegisterRoutes();
@@ -519,19 +522,42 @@ void EditorServer::RegisterRoutes() {
         std::string error;
         if (directory.empty()) {
             error = "dossier vide";
-        } else {
-            auto project = std::make_unique<Project>();
-            if (!project->Open(directory)) {
-                error = "project.zenigh introuvable ou illisible";
-            } else {
-                m_project = std::move(project);
-                LoadProjectScene();
-            }
+        } else if (!OpenProject(directory)) {
+            error = "project.zenigh introuvable ou illisible";
         }
         HttpServer::Response r;
         r.status = error.empty() ? 200 : 400;
         r.body = error.empty() ? ProjectJson()
                                : "{\"ok\":false,\"error\":\"" + JsonEscape(error) + "\"}";
+        return r;
+    });
+
+    // Enregistrer un script dans le projet : {"source":"...","name":"joueur"}
+    http.Route("/api/script/save", [this](const std::string&, const std::string& body) {
+        const std::string source = JsonStringField(body, "source");
+        std::string name = JsonStringField(body, "name");
+        if (name.empty()) name = "script";
+        // Un nom de script est un simple identifiant : pas de chemin.
+        for (char& c : name) {
+            if (c == '/' || c == '\\' || c == ':' ) c = '_';
+        }
+        HttpServer::Response r;
+        if (!m_project || !m_project->IsOpen()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"aucun projet ouvert\"}";
+            return r;
+        }
+        std::error_code ec;
+        const std::filesystem::path dir = m_project->Directory() / "Scripts";
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path file = dir / (name + ".zs");
+        std::ofstream out(file, std::ios::trunc);
+        out << source;
+        const bool ok = static_cast<bool>(out);
+        out.close();
+        r.status = ok ? 200 : 500;
+        r.body = std::string("{\"ok\":") + (ok ? "true" : "false") + ",\"path\":\"" +
+                 JsonEscape(file.string()) + "\"}";
         return r;
     });
 
@@ -625,6 +651,15 @@ std::string EditorServer::ProjectsJson() const {
     }
     out << "]}";
     return out.str();
+}
+
+bool EditorServer::OpenProject(const std::string& directory) {
+    if (directory.empty()) return false;
+    auto project = std::make_unique<Project>();
+    if (!project->Open(directory)) return false;
+    m_project = std::move(project);
+    LoadProjectScene();
+    return true;
 }
 
 bool EditorServer::LoadProjectScene() {

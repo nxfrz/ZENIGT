@@ -188,15 +188,51 @@
     <section class="dock dock-bottom">
       <header class="panel-head tabs">
         <button class="tab-btn active" data-tab="console">Console</button>
+        <button class="tab-btn" data-tab="script">Script</button>
         <button class="tab-btn" data-tab="log">Sortie</button>
         <span class="spacer"></span>
+        <span class="script-target" id="script-target">aucune entité sélectionnée</span>
         <button class="mini" id="btn-clear">Vider</button>
       </header>
-      <div class="console-out" id="console-out"></div>
-      <div class="console-input" id="console-bar">
-        <span class="prompt">›</span>
-        <input id="console-in" type="text" placeholder="expression ZenScript — ex. 2 + 2, sin(0.5), random()">
-        <button id="btn-eval" class="small">Exécuter</button>
+
+      <!-- Onglet Console : expression ponctuelle -->
+      <div class="pane" data-pane="console">
+        <div class="console-out" id="console-out"></div>
+        <div class="console-input" id="console-bar">
+          <span class="prompt">›</span>
+          <input id="console-in" type="text" placeholder="expression ZenScript — ex. 2 + 2, sin(0.5), random()">
+          <button id="btn-eval" class="small">Exécuter</button>
+        </div>
+      </div>
+
+      <!-- Onglet Script : on développe directement dans l'appli -->
+      <div class="pane" data-pane="script" hidden>
+        <div class="script-bar">
+          <label class="script-name">nom
+            <input id="script-name" type="text" value="script" spellcheck="false">
+          </label>
+          <button id="btn-check" class="small" title="Compiler sans exécuter (Ctrl+Entrée)">Vérifier</button>
+          <button id="btn-attach" class="small primary" title="Attacher et exécuter sur la sélection">Attacher</button>
+          <button id="btn-save-script" class="small" title="Écrire le script dans le projet">Enregistrer</button>
+          <button id="btn-example" class="small ghost">Exemple</button>
+          <span class="spacer"></span>
+          <span id="script-state" class="script-state"></span>
+        </div>
+        <div class="script-body">
+          <div class="script-editor">
+            <div class="gutter" id="script-gutter">1</div>
+            <textarea id="script-source" spellcheck="false" wrap="off"
+                      placeholder="let spin = 0;&#10;function update(dt) {&#10;    spin = spin + dt * 120;&#10;    setRotation(spin, spin * 0.5, 0);&#10;}"></textarea>
+          </div>
+          <div class="script-diag" id="script-diag">
+            <p class="diag-hint">Vérifiez puis attachez le script à l'entité sélectionnée.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Onglet Sortie : journal brut -->
+      <div class="pane" data-pane="log" hidden>
+        <div class="console-out" id="console-out-2"></div>
       </div>
     </section>
   </main>

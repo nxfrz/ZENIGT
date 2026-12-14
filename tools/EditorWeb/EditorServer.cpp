@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <vector>
 #include <sstream>
 
 #include "core/Logger.h"
@@ -502,6 +505,73 @@ void EditorServer::RegisterRoutes() {
     });
 
     // Arrêt propre (le runner se termine)
+    // ------------------------------------------------------------------
+    // Projets : le Hub (page d'accueil) crée ou ouvre un projet puis laisse
+    // l'utilisateur entrer directement dans l'éditeur.
+    // ------------------------------------------------------------------
+    http.Route("/api/project", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        r.body = ProjectJson();
+        return r;
+    });
+
+    http.Route("/api/projects", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        r.body = ProjectsJson();
+        return r;
+    });
+
+    // Créer un projet : {"name":"MonJeu","directory":"/chemin/du/projet"}
+    http.Route("/api/project/create", [this](const std::string&, const std::string& body) {
+        const std::string name = JsonStringField(body, "name");
+        std::string directory = JsonStringField(body, "directory");
+        if (directory.empty() && !m_options.projectsDir.empty() && !name.empty()) {
+            directory = (std::filesystem::path(m_options.projectsDir) / name).string();
+        }
+        std::string error;
+        if (name.empty()) error = "nom de projet vide";
+        else if (directory.empty()) error = "dossier de projet vide";
+        else if (!Project::IsValidName(name)) error = "nom invalide (lettres, chiffres, - et _ uniquement)";
+        if (error.empty()) {
+            auto project = std::make_unique<Project>();
+            std::error_code ec;
+            std::filesystem::create_directories(directory, ec);
+            if (!project->Create(directory, name)) {
+                error = "création impossible (le projet existe peut-être déjà)";
+            } else {
+                m_project = std::move(project);
+                LoadProjectScene();
+            }
+        }
+        HttpServer::Response r;
+        r.status = error.empty() ? 200 : 400;
+        r.body = error.empty() ? ProjectJson()
+                               : "{\"ok\":false,\"error\":\"" + JsonEscape(error) + "\"}";
+        return r;
+    });
+
+    // Ouvrir un projet existant : {"directory":"/chemin/du/projet"}
+    http.Route("/api/project/open", [this](const std::string&, const std::string& body) {
+        const std::string directory = JsonStringField(body, "directory");
+        std::string error;
+        if (directory.empty()) {
+            error = "dossier vide";
+        } else {
+            auto project = std::make_unique<Project>();
+            if (!project->Open(directory)) {
+                error = "project.zenigh introuvable ou illisible";
+            } else {
+                m_project = std::move(project);
+                LoadProjectScene();
+            }
+        }
+        HttpServer::Response r;
+        r.status = error.empty() ? 200 : 400;
+        r.body = error.empty() ? ProjectJson()
+                               : "{\"ok\":false,\"error\":\"" + JsonEscape(error) + "\"}";
+        return r;
+    });
+
     http.Route("/api/quit", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = "{\"ok\":true}";
@@ -528,6 +598,78 @@ std::string EditorServer::RenderPngBase64() {
     m_lastFrameMs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
     return "data:image/png;base64," + Base64Encode(EncodePng(fb));
+}
+
+namespace {
+
+// Dossier des projets par défaut : Documents/ZENIGH Projects (comme le Hub
+// natif). HOME sous Linux/macOS, USERPROFILE sous Windows.
+std::string DefaultProjectsRoot() {
+    const char* home = std::getenv("HOME");
+#ifdef _WIN32
+    if (home == nullptr) home = std::getenv("USERPROFILE");
+#endif
+    if (home == nullptr) return "projects";
+    return (std::filesystem::path(home) / "Documents" / "ZENIGH Projects").string();
+}
+
+} // namespace
+
+std::string EditorServer::ProjectJson() const {
+    std::ostringstream out;
+    if (!m_project || !m_project->IsOpen()) {
+        out << "{\"open\":false,\"projectsDir\":\""
+            << JsonEscape(m_options.projectsDir.empty() ? DefaultProjectsRoot() : m_options.projectsDir)
+            << "\"}";
+        return out.str();
+    }
+    const ProjectSettings& st = m_project->Settings();
+    out << "{\"open\":true,\"name\":\"" << JsonEscape(st.name) << "\","
+        << "\"directory\":\"" << JsonEscape(m_project->Directory().string()) << "\","
+        << "\"mainScene\":\"" << JsonEscape(st.mainScene) << "\","
+        << "\"projectsDir\":\""
+        << JsonEscape(m_options.projectsDir.empty() ? DefaultProjectsRoot() : m_options.projectsDir)
+        << "\"}";
+    return out.str();
+}
+
+std::string EditorServer::ProjectsJson() const {
+    namespace fs = std::filesystem;
+    const std::string root = m_options.projectsDir.empty() ? DefaultProjectsRoot() : m_options.projectsDir;
+    std::ostringstream out;
+    out << "{\"root\":\"" << JsonEscape(root) << "\",\"projects\":[";
+    bool first = true;
+    std::error_code ec;
+    if (fs::is_directory(root, ec)) {
+        std::vector<fs::directory_entry> entries;
+        for (const auto& entry : fs::directory_iterator(root, fs::directory_options::skip_permission_denied, ec)) {
+            if (entry.is_directory(ec)) entries.push_back(entry);
+        }
+        std::sort(entries.begin(), entries.end(),
+                  [](const fs::directory_entry& a, const fs::directory_entry& b) {
+                      return a.path().filename().string() < b.path().filename().string();
+                  });
+        for (const auto& entry : entries) {
+            const fs::path manifest = entry.path() / "project.zenigh";
+            if (!fs::exists(manifest, ec)) continue;
+            Project probe;
+            const bool ok = probe.Open(entry.path());
+            if (!first) out << ',';
+            first = false;
+            out << "{\"name\":\"" << JsonEscape(ok ? probe.Settings().name : entry.path().filename().string())
+                << "\",\"directory\":\"" << JsonEscape(entry.path().string()) << "\"}";
+        }
+    }
+    out << "]}";
+    return out.str();
+}
+
+bool EditorServer::LoadProjectScene() {
+    if (!m_project || !m_project->IsOpen()) return false;
+    const std::string path = m_project->MainScenePath().string();
+    if (!Runtime().LoadScene(path)) return false;
+    Runtime().SetScenePath(path);
+    return true;
 }
 
 std::string EditorServer::SceneJson() const {

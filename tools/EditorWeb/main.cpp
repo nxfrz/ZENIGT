@@ -1,6 +1,7 @@
 // Éditeur de scène ZENIGH servi dans le navigateur.
 //
 //   zenigh_editor [--port N] [--webroot DIR] [--width N] [--height N]
+//                 [--projects-dir DIR]
 //
 // Le moteur détient la scène ; l'interface HTML dialogue avec l'API JSON servie
 // sur le même port. Aucune dépendance externe (pas de Qt, pas de GPU).
@@ -37,6 +38,8 @@ int main(int argc, char** argv) {
             options.webRoot = argv[++i];
         } else if (arg == "--width" && i + 1 < argc) {
             options.viewportWidth = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+        } else if (arg == "--projects-dir" && i + 1 < argc) {
+            options.projectsDir = argv[++i];
         } else if (arg == "--height" && i + 1 < argc) {
             options.viewportHeight = static_cast<std::uint16_t>(std::atoi(argv[++i]));
         } else if (arg == "--help" || arg == "-h") {
@@ -45,7 +48,8 @@ int main(int argc, char** argv) {
                 "  --port N        port d'écoute (défaut 8080, 0 = libre)\n"
                 "  --webroot DIR   répertoire de l'interface\n"
                 "  --width N       largeur du viewport (défaut 640)\n"
-                "  --height N      hauteur du viewport (défaut 400)\n");
+                "  --height N      hauteur du viewport (défaut 400)\n"
+                "  --projects-dir DIR  dossier des projets (défaut ~/Documents/ZENIGH Projects)\n");
             return 0;
         }
     }

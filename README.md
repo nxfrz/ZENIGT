@@ -26,7 +26,24 @@ externe, aucun framework front-end.
     ./build/zenigh_editor_web --port 18095 --width 640 --height 400
 
 Puis ouvrir <http://localhost:18095/>. Options : `--port`, `--webroot`,
-`--width`, `--height`. Le serveur s'arrête sur SIGINT/SIGTERM.
+`--width`, `--height`, `--projects-dir`. Le serveur s'arrête sur SIGINT/SIGTERM.
+
+### Hub et création de projet
+
+`/` ouvre le **Hub** : logo, version, état du moteur, formulaire « Nouveau
+projet » (nom + dossier) et liste des projets existants sous
+`~/Documents/ZENIGH Projects` (ou `--projects-dir`).
+
+Créer un projet appelle `Project::Create` côté moteur : dossiers `Scenes`,
+`Scripts`, `Assets`, fichier `project.zenigh` et scène de démarrage
+(caméra, soleil, sol, cube) avec sa physique. La scène est chargée dans le
+moteur et le navigateur **entre directement dans l'éditeur** — aucun
+redémarrage, aucune étape intermédiaire.
+
+`/editor.html` est l'éditeur : barre de menus, barre d'outils, arbre de scène,
+système de fichiers, viewport, inspecteur, console ZenScript et barre d'état.
+Les entités se sélectionnent dans l'arbre ; transform, suppression et
+duplication passent par l'API.
 
 - `engine/networking/HttpServer.*` : serveur HTTP minimal (routes, fichiers
   statiques, types MIME, protection contre « .. » dans les chemins).
@@ -35,7 +52,8 @@ Puis ouvrir <http://localhost:18095/>. Options : `--port`, `--webroot`,
   l'interface `web/` (HTML/CSS/JS).
 - API : `scene`, `step`, `viewport`, `entity/add`, `entity/remove`,
   `entity/transform`, `script/attach`, `eval`, `script/check`, `scene/save`,
-  `scene/load`, `scene/reset`, `quit`.
+  `scene/load`, `scene/reset`, `project`, `projects`, `project/create`,
+  `project/open`, `quit`.
 - Réglages : `--port` (défaut 8080, `0` = port libre), `--webroot`,
   `--width`/`--height`.
 

@@ -6,6 +6,7 @@
 // maison produit bien un flux zlib valide.
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #include "EditorServer.h"
@@ -207,6 +208,53 @@ static void TestStaticServingAndTraversal() {
     CHECK(!Contains(escape.body, "DeflateFixed"));
 }
 
+
+// Créer un projet depuis le Hub : la structure est écrite sur disque et la
+// scène principale devient la scène active du moteur (accès direct).
+static void TestProjectCreateAndOpen() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_tests";
+    fs::remove_all(root, ec);
+
+    editorweb::EditorServer server;
+    server.InitForTests();                       // scène de démo, sans socket
+
+    const HttpServer::Response before = server.HandleApi("GET", "/api/project", "");
+    CHECK(Contains(before.body, "\"open\":false"));
+
+    const fs::path directory = root / "projects" / "JeuTest";
+    const std::string body =
+        "{\"name\":\"JeuTest\",\"directory\":\"" + directory.string() + "\"}";
+    const HttpServer::Response created = server.HandleApi("POST", "/api/project/create", body);
+    CHECK(created.status == 200);
+    CHECK(Contains(created.body, "\"open\":true"));
+    CHECK(Contains(created.body, "JeuTest"));
+    CHECK(fs::exists(directory / "project.zenigh", ec));
+    CHECK(fs::exists(directory / "Scenes" / "Main.zscene", ec));
+
+    // La scène du projet remplace la démo, sans redémarrage du serveur.
+    const HttpServer::Response scene = server.HandleApi("GET", "/api/scene", "");
+    CHECK(Contains(scene.body, "Cube"));
+    CHECK(Contains(scene.body, "Sol"));
+
+    // Un nom invalide est refusé et n'écrit rien.
+    const HttpServer::Response bad =
+        server.HandleApi("POST", "/api/project/create",
+                         "{\"name\":\"a/b\",\"directory\":\"" + (root / "Bad").string() + "\"}");
+    CHECK(bad.status == 400);
+    CHECK(!fs::exists(root / "Bad", ec));
+
+    // Réouverture depuis le disque.
+    const HttpServer::Response opened =
+        server.HandleApi("POST", "/api/project/open",
+                         "{\"directory\":\"" + directory.string() + "\"}");
+    CHECK(opened.status == 200);
+    CHECK(Contains(opened.body, "\"open\":true"));
+
+    fs::remove_all(root, ec);
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -215,5 +263,6 @@ int main() {
     TestEditingDoesNotExplodePhysics();
     TestUnknownRouteIs404();
     TestStaticServingAndTraversal();
+    TestProjectCreateAndOpen();
     return testutil::Finish("EditorTests");
 }

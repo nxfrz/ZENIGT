@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZENIGH — Éditeur</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body class="editor">
+  <!-- Barre de menus -------------------------------------------------- -->
+  <header class="menubar">
+    <a class="mb-logo" href="index.html" title="Retour au Hub">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#hg)"/>
+        <path d="M20 20h24L26 44h18" fill="none" stroke="#fff" stroke-width="6"
+              stroke-linecap="round" stroke-linejoin="round"/>
+        <defs><linearGradient id="hg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#6d5ce7"/><stop offset="1" stop-color="#3a2fa0"/>
+        </linearGradient></defs>
+      </svg>
+    </a>
+
+    <nav class="menu" id="menu">
+      <div class="menu-item" data-menu="file"><button>Fichier</button>
+        <div class="dropdown">
+          <button data-action="new-entity">Nouvelle entité</button>
+          <button data-action="save">Enregistrer la scène</button>
+          <button data-action="load">Charger une scène</button>
+          <hr>
+          <button data-action="reset">Recharger la démo</button>
+          <button data-action="hub">Fermer le projet</button>
+        </div>
+      </div>
+      <div class="menu-item" data-menu="edit"><button>Édition</button>
+        <div class="dropdown">
+          <button data-action="duplicate">Dupliquer la sélection</button>
+          <button data-action="delete">Supprimer la sélection</button>
+          <hr>
+          <button data-action="clear-console">Vider la console</button>
+        </div>
+      </div>
+      <div class="menu-item" data-menu="project"><button>Projet</button>
+        <div class="dropdown">
+          <button data-action="save">Sauvegarder</button>
+          <button data-action="hub">Retour au Hub</button>
+        </div>
+      </div>
+      <div class="menu-item" data-menu="view"><button>Affichage</button>
+        <div class="dropdown">
+          <button data-action="toggle-grid">Grille</button>
+          <button data-action="toggle-autorender">Rendu automatique</button>
+          <button data-action="refresh">Rafraîchir le viewport</button>
+        </div>
+      </div>
+      <div class="menu-item" data-menu="help"><button>Aide</button>
+        <div class="dropdown">
+          <button data-action="help-physics">Formes et physique</button>
+          <button data-action="help-script">Scripts ZenScript</button>
+        </div>
+      </div>
+    </nav>
+
+    <div class="mb-title" id="project-title">—</div>
+
+    <div class="mb-play">
+      <button id="btn-play" title="Lancer / mettre en pause la simulation">▶</button>
+      <button id="btn-step" title="Avancer d'une image">⏭</button>
+      <button id="btn-stop" title="Revenir à l'état de la scène">⏹</button>
+    </div>
+
+    <div class="mb-right">
+      <button class="icon-btn" id="btn-refresh" title="Rafraîchir">⟳</button>
+    </div>
+  </header>
+
+  <!-- Barre d'outils -------------------------------------------------- -->
+  <div class="toolbar">
+    <div class="tool-group" id="tools">
+      <button class="tool active" data-tool="select" title="Sélectionner (Q)">⬚</button>
+      <button class="tool" data-tool="move" title="Déplacer (W)">✥</button>
+      <button class="tool" data-tool="rotate" title="Tourner (E)">⟳</button>
+      <button class="tool" data-tool="scale" title="Mettre à l'échelle (R)">⤢</button>
+    </div>
+    <span class="divider"></span>
+    <div class="tool-group">
+      <button id="toolbar-add" title="Ajouter une entité">＋ Entité</button>
+      <button id="toolbar-delete" title="Supprimer">🗑</button>
+    </div>
+    <span class="divider"></span>
+    <div class="tool-group">
+      <label class="toggle"><input type="checkbox" id="auto-render" checked> rendu auto</label>
+      <label class="toggle"><input type="checkbox" id="show-grid" checked> grille</label>
+    </div>
+    <span class="spacer"></span>
+    <div class="tool-group">
+      <span class="badge-soft" id="scene-name">scène</span>
+    </div>
+  </div>
+
+  <!-- Espace de travail ---------------------------------------------- -->
+  <main class="workspace">
+    <aside class="dock dock-left">
+      <section class="panel grow">
+        <header class="panel-head"><h2>Scène</h2>
+          <div class="panel-actions">
+            <button id="btn-add" class="mini" title="Nouvelle entité">＋</button>
+            <button id="btn-delete" class="mini danger" title="Supprimer">－</button>
+          </div>
+        </header>
+        <ul id="entity-list" class="tree"></ul>
+      </section>
+      <section class="panel files">
+        <header class="panel-head"><h2>Système de fichiers</h2></header>
+        <ul class="tree files-tree">
+          <li class="folder open">▾ Scenes<span class="muted">scène principale</span></li>
+          <li class="folder">▸ Scripts</li>
+          <li class="folder">▸ Assets</li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="viewport-area">
+      <div class="viewport-head">
+        <div class="tab active">Vue 3D</div>
+        <span class="spacer"></span>
+        <span class="viewport-info" id="viewport-res">—</span>
+      </div>
+      <div class="viewport-wrap" id="viewport-wrap">
+        <img id="viewport" alt="viewport 3D" draggable="false">
+        <canvas id="grid-overlay" class="grid-overlay"></canvas>
+        <div class="viewport-overlay" id="overlay">rendu…</div>
+        <div class="axis-gizmo" aria-hidden="true">
+          <span class="ax x">X</span><span class="ax y">Y</span><span class="ax z">Z</span>
+        </div>
+      </div>
+      <div class="viewport-foot">
+        <span id="viewport-hint">Cliquez une entité dans la Scène pour la modifier.</span>
+        <span class="spacer"></span>
+        <span id="viewport-ms">—</span>
+      </div>
+    </section>
+
+    <aside class="dock dock-right">
+      <section class="panel grow">
+        <header class="panel-head"><h2>Inspecteur</h2></header>
+        <div id="inspector-empty" class="empty">Aucune sélection</div>
+        <div id="inspector-body" class="inspector-body" hidden>
+          <label class="field"><span>Nom</span><input id="ins-name" type="text" readonly></label>
+
+          <fieldset>
+            <legend>Transform</legend>
+            <div class="vector">
+              <label>Position</label>
+              <div class="vec3">
+                <span class="ax x"></span><input id="px" type="number" step="0.1">
+                <span class="ax y"></span><input id="py" type="number" step="0.1">
+                <span class="ax z"></span><input id="pz" type="number" step="0.1">
+              </div>
+            </div>
+            <div class="vector">
+              <label>Rotation (°)</label>
+              <div class="vec3">
+                <span class="ax x"></span><input id="rx" type="number" step="1">
+                <span class="ax y"></span><input id="ry" type="number" step="1">
+                <span class="ax z"></span><input id="rz" type="number" step="1">
+              </div>
+            </div>
+            <div class="vector">
+              <label>Échelle</label>
+              <div class="vec3">
+                <span class="ax x"></span><input id="sx" type="number" step="0.1">
+                <span class="ax y"></span><input id="sy" type="number" step="0.1">
+                <span class="ax z"></span><input id="sz" type="number" step="0.1">
+              </div>
+            </div>
+            <div class="row-actions">
+              <button id="btn-apply" class="primary small">Appliquer</button>
+              <button id="btn-delete-2" class="danger small">Supprimer</button>
+            </div>
+          </fieldset>
+
+          <div id="ins-meta" class="meta"></div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="dock dock-bottom">
+      <header class="panel-head tabs">
+        <button class="tab-btn active" data-tab="console">Console</button>
+        <button class="tab-btn" data-tab="log">Sortie</button>
+        <span class="spacer"></span>
+        <button class="mini" id="btn-clear">Vider</button>
+      </header>
+      <div class="console-out" id="console-out"></div>
+      <div class="console-input" id="console-bar">
+        <span class="prompt">›</span>
+        <input id="console-in" type="text" placeholder="expression ZenScript — ex. 2 + 2, sin(0.5), random()">
+        <button id="btn-eval" class="small">Exécuter</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="st-project" class="st">projet —</span>
+    <span class="sep"></span>
+    <span id="st-fps" class="st">— fps</span>
+    <span class="sep"></span>
+    <span id="st-frame" class="st">frame 0</span>
+    <span class="sep"></span>
+    <span id="st-tris" class="st">— tris</span>
+    <span class="sex"></span>
+    <span id="st-contacts" class="st">— contacts</span>
+    <span class="sep"></span>
+    <span id="st-scripts" class="st">— scripts</span>
+    <span class="spacer"></span>
+    <span class="st muted" id="st-moteur">ZENIGH ENGINE</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

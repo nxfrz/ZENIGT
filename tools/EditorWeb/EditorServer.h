@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "networking/HttpServer.h"
+#include "project/Project.h"
 #include "runtime/GameRuntime.h"
 
 namespace zenigh::editorweb {
@@ -21,6 +22,7 @@ public:
         std::uint16_t port = 0;              // 0 = port libre
         std::string bindAddress = "0.0.0.0";
         std::string webRoot;                 // répertoire de l'interface
+        std::string projectsDir;             // racine des projets (liste du Hub)
         std::uint16_t viewportWidth = 640;
         std::uint16_t viewportHeight = 400;
     };
@@ -51,9 +53,16 @@ private:
     // Construit le JSON complet de l'état de l'éditeur.
     std::string SceneJson() const;
     std::string RenderPngBase64();
+    // État du projet ouvert (nom, dossier, scène principale) en JSON.
+    std::string ProjectJson() const;
+    // Liste des projets présents sous la racine des projets, en JSON.
+    std::string ProjectsJson() const;
+    // Après création/ouverture : charge la scène principale dans le runtime.
+    bool LoadProjectScene();
 
     std::unique_ptr<GameRuntime> m_runtime;
     std::unique_ptr<HttpServer> m_http;
+    std::unique_ptr<Project> m_project;
     Options m_options;
     std::uint64_t m_lastFrameMs = 0;
 };

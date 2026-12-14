@@ -1,6 +1,7 @@
 #include "physics/Collision.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace zenigh {
 

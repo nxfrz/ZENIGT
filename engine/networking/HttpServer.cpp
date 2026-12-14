@@ -1,12 +1,23 @@
 #include "networking/HttpServer.h"
 
+#ifdef _WIN32
+// Winsock2 doit précéder windows.h, sinon les types entrent en conflit.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -16,6 +27,44 @@
 namespace zenigh {
 
 namespace {
+
+// Petite couche de portabilité : les sockets Windows diffèrent des sockets
+// POSIX à trois égards — la valeur d'échec (INVALID_SOCKET), la fermeture
+// (closesocket) et l'initialisation de la bibliothèque (WSAStartup).
+#ifdef _WIN32
+using SocketT = SOCKET;
+using SocketLength = int;                          // socklen_t n'est pas garanti
+constexpr SocketT kInvalidSocket = INVALID_SOCKET;
+constexpr int kSendFlags = 0;                      // pas de SIGPIPE sous Windows
+inline int CloseSocket(SocketT s) { return ::closesocket(s); }
+inline void ShutdownSocket(SocketT s) { ::shutdown(s, SD_BOTH); }
+inline std::string LastSocketError() {
+    return "code WSA " + std::to_string(static_cast<int>(::WSAGetLastError()));
+}
+// WSAStartup doit être appelé une fois par processus et WSAFinish au démontage.
+inline void EnsureSockets() {
+    struct Guard {
+        WSADATA data{};
+        Guard() { ::WSAStartup(MAKEWORD(2, 2), &data); }
+        ~Guard() { ::WSACleanup(); }
+    };
+    static Guard guard;
+    (void)guard;
+}
+#else
+using SocketT = int;
+using SocketLength = socklen_t;
+constexpr SocketT kInvalidSocket = -1;
+#ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+inline int CloseSocket(SocketT s) { return ::close(s); }
+inline void ShutdownSocket(SocketT s) { ::shutdown(s, SHUT_RDWR); }
+inline std::string LastSocketError() { return std::strerror(errno); }
+inline void EnsureSockets() {}
+#endif
 
 const char* StatusText(int status) {
     switch (status) {
@@ -133,35 +182,42 @@ std::string HttpServer::ResolveStatic(const std::string& urlPath) const {
 
 std::uint16_t HttpServer::Start(const std::string& bindAddress, std::uint16_t port) {
     if (m_running) return m_port;
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        Logger::Error("HttpServer : socket() a échoué");
+    EnsureSockets();
+
+    const SocketT fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd == kInvalidSocket) {
+        Logger::Error("HttpServer : socket() a échoué (" + LastSocketError() + ")");
         return 0;
     }
     int yes = 1;
-    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&yes),
+                 static_cast<SocketLength>(sizeof(yes)));
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     if (::inet_pton(AF_INET, bindAddress.c_str(), &addr.sin_addr) != 1) {
-        addr.sin_addr.s_addr = INADDR_ANY;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
     }
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-        Logger::Error(std::string("HttpServer : bind() a échoué : ") + std::strerror(errno));
-        ::close(fd);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), static_cast<SocketLength>(sizeof(addr))) != 0) {
+        Logger::Error("HttpServer : bind() a échoué (" + LastSocketError() + ")");
+        CloseSocket(fd);
         return 0;
     }
     if (::listen(fd, 32) != 0) {
-        Logger::Error(std::string("HttpServer : listen() a échoué : ") + std::strerror(errno));
-        ::close(fd);
+        Logger::Error("HttpServer : listen() a échoué (" + LastSocketError() + ")");
+        CloseSocket(fd);
         return 0;
     }
+
     sockaddr_in bound{};
-    socklen_t len = sizeof(bound);
-    ::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &len);
-    m_port = ntohs(bound.sin_port);
-    m_listenFd = fd;
+    SocketLength len = static_cast<SocketLength>(sizeof(bound));
+    if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &len) == 0) {
+        m_port = ntohs(bound.sin_port);
+    } else {
+        m_port = port;
+    }
+    m_listenFd = static_cast<std::intptr_t>(fd);
     m_running = true;
     m_thread = std::thread([this] { AcceptLoop(); });
     Logger::Info("HttpServer : écoute sur le port " + std::to_string(m_port));
@@ -171,9 +227,11 @@ std::uint16_t HttpServer::Start(const std::string& bindAddress, std::uint16_t po
 void HttpServer::Stop() {
     if (!m_running) return;
     m_running = false;
-    if (m_listenFd >= 0) {
-        ::shutdown(m_listenFd, SHUT_RDWR);
-        ::close(m_listenFd);
+    if (m_listenFd != -1) {
+        const SocketT fd = static_cast<SocketT>(m_listenFd);
+        // Réveille accept() bloqué, puis ferme la socket.
+        ShutdownSocket(fd);
+        CloseSocket(fd);
         m_listenFd = -1;
     }
     if (m_thread.joinable()) m_thread.join();
@@ -182,25 +240,27 @@ void HttpServer::Stop() {
 void HttpServer::AcceptLoop() {
     while (m_running) {
         sockaddr_in client{};
-        socklen_t len = sizeof(client);
-        const int clientFd = ::accept(m_listenFd, reinterpret_cast<sockaddr*>(&client), &len);
-        if (clientFd < 0) {
+        SocketLength len = static_cast<SocketLength>(sizeof(client));
+        const SocketT clientFd =
+            ::accept(static_cast<SocketT>(m_listenFd), reinterpret_cast<sockaddr*>(&client), &len);
+        if (clientFd == kInvalidSocket) {
             if (!m_running) break;
             continue;
         }
-        HandleConnection(clientFd);
-        ::close(clientFd);
+        HandleConnection(static_cast<std::intptr_t>(clientFd));
+        CloseSocket(clientFd);
     }
 }
 
-void HttpServer::HandleConnection(int fd) {
+void HttpServer::HandleConnection(std::intptr_t fdRaw) {
+    const SocketT fd = static_cast<SocketT>(fdRaw);
     // Lecture de la requête (en-têtes + corps éventuel).
     std::string buffer;
     char chunk[4096];
     std::size_t headerEnd = std::string::npos;
     std::size_t contentLength = 0;
     for (;;) {
-        const ssize_t n = ::recv(fd, chunk, sizeof(chunk), 0);
+        const int n = ::recv(fd, chunk, static_cast<int>(sizeof(chunk)), 0);
         if (n <= 0) return;
         buffer.append(chunk, static_cast<std::size_t>(n));
         headerEnd = buffer.find("\r\n\r\n");
@@ -238,8 +298,12 @@ void HttpServer::HandleConnection(int fd) {
         << "Cache-Control: no-store\r\n"
         << "Connection: close\r\n\r\n";
     const std::string head = out.str();
-    ::send(fd, head.data(), head.size(), MSG_NOSIGNAL);
-    if (!response.body.empty()) ::send(fd, response.body.data(), response.body.size(), MSG_NOSIGNAL);
+    // Une connexion coupée par le navigateur ne doit pas lever SIGPIPE (POSIX)
+    // ni terminer le thread : l'erreur est simplement ignorée.
+    ::send(fd, head.data(), static_cast<int>(head.size()), kSendFlags);
+    if (!response.body.empty()) {
+        ::send(fd, response.body.data(), static_cast<int>(response.body.size()), kSendFlags);
+    }
 }
 
 } // namespace zenigh

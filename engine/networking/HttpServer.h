@@ -9,8 +9,8 @@
 namespace zenigh {
 
 // Serveur HTTP minimaliste pour l'éditeur. Pas de dépendance externe : sockets
-// BSD/POSIX uniquement. Il sert des fichiers statiques et une petite API JSON
-// que l'éditeur web (tools/EditorWeb) consomme.
+// BSD/POSIX sous Linux, Winsock sous Windows. Il sert des fichiers statiques et
+// une petite API JSON que l'éditeur web (tools/EditorWeb) consomme.
 //
 // Choix : un serveur synchrone multi-thread simple (un thread par connexion,
 // limité). Pour un éditeur local c'est amplement suffisant et sans surprise.
@@ -49,7 +49,7 @@ public:
 
 private:
     void AcceptLoop();
-    void HandleConnection(int fd);
+    void HandleConnection(std::intptr_t fd);
     std::string ResolveStatic(const std::string& urlPath) const;
 
     struct RouteEntry {
@@ -60,7 +60,8 @@ private:
     std::string m_staticDir;
     std::atomic<bool> m_running{false};
     std::uint16_t m_port = 0;
-    int m_listenFd = -1;
+    // Descripteur natif : int sous POSIX, SOCKET (pointeur-sized) sous Winsock.
+    std::intptr_t m_listenFd = -1;
     std::thread m_thread;
     std::atomic<std::uint64_t> m_requests{0};
 };

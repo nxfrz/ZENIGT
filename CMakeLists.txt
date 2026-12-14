@@ -26,6 +26,19 @@ target_link_libraries(zenigh_ai PUBLIC zenigh_engine)
 if(ZENIGH_BUILD_TOOLS)
   add_executable(zenigh_project_creator tools/ProjectCreator/main.cpp)
   target_link_libraries(zenigh_project_creator PRIVATE zenigh_ai)
+
+  # Éditeur web : serveur HTTP + interface HTML/CSS/JS, sans dépendance à Qt.
+  add_executable(zenigh_editor_web tools/EditorWeb/main.cpp tools/EditorWeb/EditorServer.cpp)
+  target_include_directories(zenigh_editor_web PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb)
+  target_compile_definitions(zenigh_editor_web PRIVATE
+      ZENIGH_EDITOR_WEBROOT="${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web")
+  target_link_libraries(zenigh_editor_web PRIVATE zenigh_ai)
+  # L'interface est cherchée à côté du binaire : on la copie après le build pour
+  # que l'exécutable soit utilisable hors de l'arborescence des sources.
+  add_custom_command(TARGET zenigh_editor_web POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web
+            $<TARGET_FILE_DIR:zenigh_editor_web>/web)
 endif()
 
 if(WIN32 AND ZENIGH_BUILD_TOOLS)
@@ -36,6 +49,10 @@ if(WIN32 AND ZENIGH_BUILD_TOOLS)
   else()
     target_link_options(zenigh_hub PRIVATE -municode -mwindows -static)
   endif()
+  # Le Hub lance l'éditeur : le serveur doit être livré à côté de lui.
+  add_custom_command(TARGET zenigh_hub POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:zenigh_editor_web> $<TARGET_FILE_DIR:zenigh_hub>)
 endif()
 
 if(ZENIGH_BUILD_EDITOR)
@@ -69,6 +86,10 @@ if(TARGET zenigh_hub)
 endif()
 if(ZENIGH_BUILD_TOOLS)
   install(TARGETS zenigh_project_creator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
+  # L'éditeur et son interface : sans eux, le Hub n'a rien à ouvrir.
+  install(TARGETS zenigh_editor_web RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
+  install(DIRECTORY tools/EditorWeb/web
+          DESTINATION ${CMAKE_INSTALL_BINDIR}/web COMPONENT runtime)
 endif()
 
 set(CPACK_PACKAGE_NAME "zenigh-engine")

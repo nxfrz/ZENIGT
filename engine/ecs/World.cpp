@@ -16,4 +16,10 @@ void World::Update(double dt) {
     for (std::size_t i = 0; i < m_systems.size(); ++i) m_systems[i]->Update(*this, dt);
 }
 
+void World::Clear() {
+    m_systems.clear();
+    for (auto& [type, pool] : m_pools) pool->Clear();
+    m_entities = EntityManager{};
+}
+
 } // namespace zenigh

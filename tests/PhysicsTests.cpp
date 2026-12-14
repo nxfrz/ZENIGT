@@ -190,9 +190,116 @@ static void TestNoNaN() {
     CHECK(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
 }
 
+// --- Événements de collision et échelle des colliders ----------------------
+static void TestCollisionEvents() {
+    Scene s;
+    EntityId ground = Make(s, "Sol", {0, -0.5f, 0});
+    s.GetWorld().Get<Transform>(ground)->scale = {10, 1, 10};
+    s.GetWorld().Add(ground, BoxCollider{{0.5f, 0.5f, 0.5f}});
+    RigidBody grb; grb.isStatic = true;
+    s.GetWorld().Add(ground, grb);
+
+    EntityId ball = Make(s, "Balle", {0, 3, 0});
+    s.GetWorld().Add(ball, SphereCollider{0.5f});
+    RigidBody brb; brb.restitution = 0.0f;
+    s.GetWorld().Add(ball, brb);
+
+    PhysicsWorld ph;
+    int enters = 0, stays = 0, exits = 0;
+    float impactSpeed = 0.0f;
+    Vec3 contactPoint{};
+    for (int i = 0; i < 180; ++i) {
+        ph.Step(s.GetWorld(), 1.0 / 60.0);
+        for (const CollisionEvent& e : ph.Events()) {
+            if (e.phase == CollisionPhase::Enter) { ++enters; impactSpeed = e.relativeSpeed; contactPoint = e.point; }
+            else if (e.phase == CollisionPhase::Stay) ++stays;
+            else ++exits;
+        }
+    }
+    CHECK(enters == 1);
+    CHECK(stays > 100);
+    CHECK(exits == 0);                                       // la balle reste posée
+    // Chute de 2.5 m : v = sqrt(2*g*h) ~ 7 m/s.
+    CHECK(impactSpeed > 6.5f && impactSpeed < 7.5f);
+    // Le point de contact doit être près du sommet du sol (y ~ 0).
+    CHECK(contactPoint.y > 0.2f && contactPoint.y < 0.6f);
+    CHECK(ph.InContact(ground, ball));
+    CHECK(!ph.InContact(ground, EntityId{}));
+}
+
+static void TestCollisionExit() {
+    Scene s;
+    EntityId a = Make(s, "A", {0, 0, 0}), b = Make(s, "B", {0, 0, 0});
+    for (EntityId e : {a, b}) {
+        s.GetWorld().Add(e, SphereCollider{0.5f});
+        RigidBody rb; rb.isStatic = true;
+        s.GetWorld().Add(e, rb);
+    }
+    PhysicsWorld ph;
+    ph.Step(s.GetWorld(), 1.0 / 60.0);
+    CHECK(ph.InContact(a, b));
+    bool sawEnter = false;
+    for (const CollisionEvent& e : ph.Events()) sawEnter |= e.phase == CollisionPhase::Enter;
+    CHECK(sawEnter);
+    // On écarte B : le pas suivant doit signaler la sortie.
+    s.GetWorld().Get<Transform>(b)->position = {5, 0, 0};
+    ph.Step(s.GetWorld(), 1.0 / 60.0);
+    CHECK(!ph.InContact(a, b));
+    bool sawExit = false;
+    for (const CollisionEvent& e : ph.Events()) {
+        if (e.phase == CollisionPhase::Exit) {
+            sawExit = true;
+            CHECK((e.a == a && e.b == b) || (e.a == b && e.b == a));
+        }
+    }
+    CHECK(sawExit);
+}
+
+static void TestColliderScale() {
+    Scene s;
+    EntityId scaled = Make(s, "Grand", {0, 0, 0});
+    s.GetWorld().Get<Transform>(scaled)->scale = {4, 2, 1};
+    s.GetWorld().Add(scaled, BoxCollider{{0.5f, 0.5f, 0.5f}});
+    RigidBody rb; rb.isStatic = true;
+    s.GetWorld().Add(scaled, rb);
+
+    PhysicsWorld ph;
+    // Un rayon à x = 1.9 doit toucher la boîte (demi-étendue x = 2).
+    Ray ray;
+    ray.origin = {1.9f, 5, 0};
+    ray.direction = {0, -1, 0};
+    RaycastHit hit;
+    CHECK(ph.Raycast(s.GetWorld(), ray, 20.0f, hit));
+    // Un rayon à x = 2.1 doit passer à côté (demi-étendue x = 2).
+    ray.origin = {2.1f, 5, 0};
+    CHECK(!ph.Raycast(s.GetWorld(), ray, 20.0f, hit));
+    // La hauteur est aussi mise à l'échelle : le dessus est à y = 1.
+    ray.origin = {0, 5, 0};
+    CHECK(ph.Raycast(s.GetWorld(), ray, 20.0f, hit));
+    CHECK(Near(hit.point.y, 1.0f, 0.01f));
+}
+
+static void TestSphereColliderScale() {
+    Scene s;
+    EntityId big = Make(s, "GrosseSphere", {0, 0, 0});
+    s.GetWorld().Get<Transform>(big)->scale = {3, 3, 3};
+    s.GetWorld().Add(big, SphereCollider{0.5f});        // rayon effectif = 1.5
+    RigidBody rb; rb.isStatic = true;
+    s.GetWorld().Add(big, rb);
+    PhysicsWorld ph;
+    Ray ray;
+    ray.origin = {1.4f, 5, 0};
+    ray.direction = {0, -1, 0};
+    RaycastHit hit;
+    CHECK(ph.Raycast(s.GetWorld(), ray, 20.0f, hit));
+    ray.origin = {1.6f, 5, 0};
+    CHECK(!ph.Raycast(s.GetWorld(), ray, 20.0f, hit));
+}
+
 int main() {
     TestBoxRestsOnFloor(); TestBounce(); TestFriction(); TestSphereCollision(); TestSphereOnBox();
     TestTrigger(); TestRaycast(); TestDistanceJoint(); TestSpringJoint(); TestJointDiesWithEntity();
-    TestStack(); TestNoNaN();
+    TestStack(); TestNoNaN(); TestCollisionEvents(); TestCollisionExit();
+    TestColliderScale(); TestSphereColliderScale();
     return testutil::Finish("PhysicsTests");
 }

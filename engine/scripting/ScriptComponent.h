@@ -3,9 +3,11 @@
 
 namespace zenigh {
 
-// Données seulement (V0.1) : le moteur de script n'est pas implémenté.
+// Liaison entre une entité et une classe de script (Lua, V0.3).
+// V0.1 : données seulement, ScriptEngine::kImplemented == false.
 struct ScriptComponent {
-    std::string scriptPath;
+    std::string scriptPath;    // ex. "Scripts/spin.lua"
+    std::string className;     // nom du script / table exposée
 };
 
 } // namespace zenigh

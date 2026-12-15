@@ -11,14 +11,33 @@
 
 const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawn } = require('node:child_process');
 const { startEngine } = require('./engine');
 
 const isWindows = process.platform === 'win32';
 let engine = null;
 let mainWindow = null;
+let engineInfo = null;   // { app, engine, project } renvoyé par le moteur
 
 function projectsDirectory() {
   return path.join(app.getPath('documents'), 'ZENIGH Projects');
+}
+
+// Identité du moteur : version et projet ouvert. Sert à l'écran « À propos » et
+// à l'autotest — c'est aussi la preuve que l'application parle bien au moteur
+// qu'elle embarque.
+async function readEngineInfo(url, timeoutMs = 5000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${url}api/health`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`le moteur a répondu ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function boot() {
@@ -27,12 +46,61 @@ async function boot() {
     appDir: __dirname,
     projectsDir: projectsDirectory(),
   });
+  engineInfo = await readEngineInfo(engine.url).catch(() => null);
   engine.child.on('exit', (code) => {
     if (app.isQuitting || !mainWindow) return;
     dialog.showErrorBox('ZENIGH Studio', `Le moteur s'est arrêté (code ${code}).`);
     app.quit();
   });
   createWindow(engine.url);
+}
+
+// Autotest de l'application empaquetée : démarre le moteur, l'interroge, écrit
+// un compte rendu et sort avec un code d'erreur le cas échéant. Il n'ouvre
+// aucune fenêtre, donc il tourne en intégration continue — c'est ce qui aurait
+// attrapé le plantage « Cannot find module './engine' » de la 0.4.0.
+async function selftest() {
+  const report = { app: app.getVersion(), ok: false };
+  try {
+    engine = await startEngine({
+      resourcesPath: process.resourcesPath,
+      appDir: __dirname,
+      projectsDir: projectsDirectory(),
+    });
+    const health = await readEngineInfo(engine.url);
+    report.engine = health.engine;
+    report.product = health.app;
+    report.ok = health.ok === true && typeof health.engine === 'string';
+    if (!report.ok) report.error = 'réponse du moteur inattendue';
+  } catch (err) {
+    report.error = String((err && err.message) || err);
+  } finally {
+    if (engine) { try { engine.cleanup(); } catch { /* déjà arrêté */ } engine = null; }
+  }
+  const out = process.env.ZENIGH_SELFTEST_OUT || path.join(os.tmpdir(), 'zenigh-selftest.json');
+  try { fs.writeFileSync(out, JSON.stringify(report, null, 2)); } catch { /* chemin en lecture seule */ }
+  process.stdout.write(JSON.stringify(report) + '\n');
+  app.exit(report.ok ? 0 : 1);
+}
+
+// Lancer un jeu construit, depuis l'application : même moteur, autre fenêtre.
+async function playBuiltGame() {
+  const options = { title: 'Choisir le jeu à lancer', defaultPath: projectsDirectory() };
+  if (isWindows) {
+    options.properties = ['openFile'];
+    options.filters = [{ name: 'Jeu ZENIGH', extensions: ['exe'] }];
+  } else {
+    options.properties = ['openFile'];
+  }
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, options);
+  if (canceled || filePaths.length === 0) return;
+  try {
+    const child = spawn(filePaths[0], [], { detached: true, stdio: 'ignore', cwd: path.dirname(filePaths[0]) });
+    child.on('error', (err) => dialog.showErrorBox('ZENIGH Studio', `Jeu impossible à lancer : ${err.message}`));
+    child.unref();
+  } catch (err) {
+    dialog.showErrorBox('ZENIGH Studio', String(err.message || err));
+  }
 }
 
 function createWindow(url) {
@@ -86,6 +154,8 @@ function buildMenu() {
     {
       label: 'Fichier',
       submenu: [
+        { label: 'Jouer un jeu construit…', accelerator: 'CmdOrCtrl+Shift+P', click: playBuiltGame },
+        { type: 'separator' },
         { label: 'Recharger', accelerator: 'CmdOrCtrl+R', click: () => mainWindow && mainWindow.reload() },
         { type: 'separator' },
         { label: 'Quitter', accelerator: 'CmdOrCtrl+Q', role: 'quit' },
@@ -105,6 +175,23 @@ function buildMenu() {
     {
       label: 'Aide',
       submenu: [
+        {
+          label: 'À propos de ZENIGH Studio',
+          click: () => {
+            const engineVersion = (engineInfo && engineInfo.engine) || 'inconnue';
+            dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: 'ZENIGH Studio',
+              message: 'ZENIGH Studio',
+              detail: [
+                `Application ${app.getVersion()}`,
+                `Moteur ${engineVersion}`,
+                `Electron ${process.versions.electron} · Chromium ${process.versions.chrome}`,
+                `Projets : ${projectsDirectory()}`,
+              ].join('\n'),
+            });
+          },
+        },
         { label: 'Dépôt du projet', click: () => shell.openExternal('https://github.com/nxfrz/ZENIGT') },
         { label: 'Dossier des projets', click: () => shell.openPath(projectsDirectory()) },
       ],
@@ -115,10 +202,17 @@ function buildMenu() {
 app.isQuitting = false;
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--selftest')) {
+    await selftest();
+    return;
+  }
   try {
     await boot();
   } catch (err) {
-    dialog.showErrorBox('ZENIGH Studio', String(err.message || err));
+    dialog.showErrorBox(
+      'ZENIGH Studio',
+      `${err.message || err}\n\nL'installation est peut-être incomplète : réinstallez ZENIGH Studio.`
+    );
     app.quit();
     return;
   }

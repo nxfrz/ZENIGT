@@ -19,10 +19,14 @@ Détails : `docs/INSTALLATION.md`.
 
 ## ZENIGH Studio (application de bureau)
 
-L'application installable : une fenêtre native, sans navigateur ni adresse
-locale visible. Le moteur tourne dans son propre processus et l'affiche comme
-n'importe quel logiciel ; son serveur n'écoute que sur `127.0.0.1`, jamais sur
-le réseau.
+**Le produit à installer** : moteur et éditeur réunis dans une seule
+application, une seule version, un seul installateur. Sur Windows il n'y a rien
+d'autre à télécharger — `ZENIGH-Studio-<version>-x64.exe` contient le moteur,
+le lecteur de jeu et l'interface.
+
+Une fenêtre native, sans navigateur ni adresse locale visible. Le moteur tourne
+dans son propre processus et l'affiche comme n'importe quel logiciel ; son
+serveur n'écoute que sur `127.0.0.1`, jamais sur le réseau.
 
     cd desktop
     npm install
@@ -55,7 +59,27 @@ référencés par chemin relatif : le jeu exporté les exécute réellement
 
 La poignée de main (recherche du binaire, démarrage, attente de l'adresse,
 arrêt) est testée sans Electron par `tests/desktop/launcher.test.mjs`, en CI et
-localement.
+localement. Deux contrôles portent sur l'empaquetage lui-même : tous les modules
+doivent être inclus dans `build.files`, et le moteur doit être trouvé dans
+`resources/engine` d'une installation réelle.
+
+`npm run verify` refuse d'empaqueter une application incomplète (moteur,
+lecteur, interface), et `npm run dist` l'appelle avant de construire.
+
+### Vérifier une installation
+
+L'application sait se tester elle-même, sans ouvrir de fenêtre — c'est ce que
+fait la CI sur l'exécutable empaqueté avant de publier :
+
+    "ZENIGH Studio.exe" --selftest
+
+Elle démarre le moteur, lit `/api/health` et écrit un compte rendu
+(`%TEMP%\zenigh-selftest.json`, ou `ZENIGH_SELFTEST_OUT`). Code de sortie 0 si
+l'application et son moteur sont d'accord sur la version.
+
+Dans l'application : **Aide ▸ À propos** affiche la version de l'application et
+celle du moteur (elles doivent être identiques), et **Fichier ▸ Jouer un jeu
+construit** lance un exécutable produit par « Construire le jeu ».
 
 ## Éditeur web (sans Qt)
 

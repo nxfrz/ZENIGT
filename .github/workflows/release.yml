@@ -29,9 +29,10 @@ jobs:
       - run: cmake -S . -B build
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      # L'installateur NSIS générique n'est plus publié : depuis la fusion,
+      # Windows installe ZENIGH Studio (job `studio`). On vérifie seulement que
+      # les règles d'installation CMake restent valides.
       - run: cpack --config build/CPackConfig.cmake -C Release -G NSIS -B dist
-      - uses: actions/upload-artifact@v4
-        with: { name: exe, path: dist/*.exe }
 
   # Application de bureau : fenêtre native (Electron) qui embarque le moteur.
   # C'est l'artefact que l'utilisateur installe pour travailler « dans une
@@ -58,8 +59,33 @@ jobs:
           if (-not (Test-Path desktop/engine/zenigh_player.exe)) { throw "lecteur absent" }
       - run: npm ci
         working-directory: desktop
+      # Refuse de construire une application incomplète (moteur, lecteur, web).
+      - run: npm run verify
+        working-directory: desktop
       - run: npm run dist
         working-directory: desktop
+      # Autotest de l'application empaquetée : elle démarre son moteur, lit
+      # /api/health et rend un compte rendu. Sans fenêtre, donc exécutable en
+      # intégration continue — c'est ce contrôle qui aurait attrapé le plantage
+      # « Cannot find module './engine' » de la 0.4.0.
+      - name: Autotest de l'application installée
+        shell: pwsh
+        run: |
+          $exe = "desktop/dist/win-unpacked/ZENIGH Studio.exe"
+          if (-not (Test-Path $exe)) { throw "application empaquetée absente" }
+          # L'archive doit contenir tous les modules : engine.js manquait en 0.4.0.
+          $asar = "desktop/dist/win-unpacked/resources/app.asar"
+          if (-not (Test-Path $asar)) { throw "app.asar absent" }
+          $bytes = [System.IO.File]::ReadAllBytes($asar)
+          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($module in @("main.js", "engine.js")) {
+            if (-not $text.Contains($module)) { throw "$module absent de app.asar" }
+          }
+          $env:ZENIGH_SELFTEST_OUT = "$PWD/selftest.json"
+          $process = Start-Process -FilePath $exe -ArgumentList "--selftest" -Wait -PassThru
+          if (Test-Path $env:ZENIGH_SELFTEST_OUT) { Get-Content $env:ZENIGH_SELFTEST_OUT }
+          if ($process.ExitCode -ne 0) { throw "autotest en échec (code $($process.ExitCode))" }
+          Get-Content $env:ZENIGH_SELFTEST_OUT
       - uses: actions/upload-artifact@v4
         with: { name: studio, path: desktop/dist/*.exe }
 
@@ -91,5 +117,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: 'out/**/*'
+          fail_on_unmatched_files: false
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           target_commitish: ${{ github.sha }}

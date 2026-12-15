@@ -47,7 +47,11 @@ bool Hierarchy::SetParent(World& world, EntityId child, EntityId parent) {
 
 EntityId Hierarchy::ParentOf(const World& world, EntityId child) {
     const ParentComponent* pc = world.Get<ParentComponent>(child);
-    return pc ? pc->parent : EntityId{};
+    // Un parent détruit laisse un lien mort derrière lui ; le déclarer « aucun
+    // parent » évite qu'un emplacement réutilisé fasse d'un enfant son propre
+    // ancêtre dans l'éditeur.
+    if (!pc || !world.IsAlive(pc->parent)) return EntityId{};
+    return pc->parent;
 }
 
 const std::vector<EntityId>* Hierarchy::ChildrenOf(const World& world, EntityId parent) {

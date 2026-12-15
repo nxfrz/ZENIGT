@@ -28,6 +28,9 @@ jobs:
         with:
           node-version: '20'
       - run: node tests/web/viewmath.test.mjs
+      # Arbre de la scène : un seul objet par ligne, jamais de boucle (c'est ce
+      # qui a vidé l'éditeur quand la caméra portait l'identifiant 0).
+      - run: node tests/web/hierarchy.test.mjs
       # Application de bureau : poignée de main app <-> moteur (vrai binaire),
       # vérifiée sans Electron ni écran.
       # Le script cherche lui-même build/, build/Release ou build/bin selon

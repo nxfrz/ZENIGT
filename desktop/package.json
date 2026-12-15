@@ -1,7 +1,7 @@
 {
   "name": "zenigh-studio",
   "productName": "ZENIGH Studio",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "ZENIGH Studio — moteur et éditeur réunis dans une seule application",
   "main": "main.js",
   "private": true,

@@ -17,3 +17,8 @@ jobs:
         with:
           node-version: '20'
       - run: node tests/web/viewmath.test.mjs
+      # Application de bureau : poignée de main app <-> moteur (vrai binaire),
+      # vérifiée sans Electron ni écran.
+      # Le script cherche lui-même build/, build/Release ou build/bin selon
+      # la plateforme.
+      - run: node tests/desktop/launcher.test.mjs

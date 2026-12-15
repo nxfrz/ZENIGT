@@ -520,6 +520,31 @@ static void TestDuplicateAndHierarchy() {
     fs::remove_all(ec ? fs::path() : fs::path(), ec);
 }
 
+// L'export doit refuser clairement plutôt que produire un dossier incomplet.
+static void TestBuildReportsMissingPlayer() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) / "zenigh_editor_build";
+    fs::remove_all(root, ec);
+
+    editorweb::EditorServer server;
+    server.InitForTests();
+    // Sans projet ouvert : refus explicite.
+    CHECK(server.HandleApi("POST", "/api/build", "").status == 400);
+
+    const fs::path project = root / "Export";
+    CHECK(server.HandleApi("POST", "/api/project/create",
+                           "{\"name\":\"Export\",\"directory\":\"" + project.generic_string() + "\"}")
+              .status == 200);
+    // Projet ouvert mais lecteur absent du dossier de l'éditeur (cas des tests) :
+    // le message doit nommer le binaire manquant.
+    const HttpServer::Response response = server.HandleApi("POST", "/api/build", "");
+    CHECK(response.status == 400);
+    CHECK(Contains(response.body, "zenigh_player"));
+
+    fs::remove_all(root, ec);
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -535,5 +560,6 @@ int main() {
     TestComponentEditingAndHistory();
     TestTexturePersistence();
     TestDuplicateAndHierarchy();
+    TestBuildReportsMissingPlayer();
     return testutil::Finish("EditorTests");
 }

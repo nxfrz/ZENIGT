@@ -1,0 +1,53 @@
+{
+  "name": "zenigh-studio",
+  "productName": "ZENIGH Studio",
+  "version": "0.4.0",
+  "description": "Éditeur de jeux ZENIGH — application de bureau",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.zenigh.studio",
+    "productName": "ZENIGH Studio",
+    "artifactName": "ZENIGH-Studio-${version}-${arch}.${ext}",
+    "files": [
+      "main.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "ZENIGH Studio"
+    }
+  }
+}

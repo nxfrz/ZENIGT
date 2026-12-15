@@ -1,6 +1,7 @@
 #include "EditorServer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -785,6 +786,63 @@ void EditorServer::RegisterRoutes() {
         return r;
     });
 
+    // Export : copie le jeu prêt à jouer dans <projet>/Build — le lecteur et
+    // les données, sans l'éditeur. C'est ce dossier qu'on double-clique.
+    route("/api/build", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        if (!m_project || !m_project->IsOpen()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"aucun projet ouvert\"}";
+            return r;
+        }
+        namespace fs = std::filesystem;
+        const fs::path root = m_project->Directory();
+
+        // Le lecteur est livré à côté de l'éditeur.
+        const char* names[] = {"zenigh_player.exe", "zenigh_player"};
+        fs::path playerExe;
+        std::error_code ec;
+        for (const char* name : names) {
+            const fs::path candidate = fs::path(m_options.exeDir) / name;
+            if (!m_options.exeDir.empty() && fs::exists(candidate, ec)) { playerExe = candidate; break; }
+        }
+        if (playerExe.empty()) {
+            r.status = 400;
+            r.body = "{\"ok\":false,\"error\":\"zenigh_player est introuvable à côté de l'éditeur\"}";
+            return r;
+        }
+
+        // Le jeu doit partir de l'état affiché : on enregistre d'abord la scène.
+        m_runtime->GetScene().Save(m_project->MainScenePath().string());
+
+        const fs::path outDir = root / "Build";
+        fs::remove_all(outDir, ec);
+        fs::create_directories(outDir, ec);
+        // Données du jeu : scènes, scripts, assets et description du projet.
+        for (const char* sub : {"Scenes", "Scripts", "Assets"}) {
+            const fs::path from = root / sub;
+            if (fs::exists(from, ec)) fs::copy(from, outDir / sub, fs::copy_options::recursive, ec);
+        }
+        fs::copy_file(root / "project.zenigh", outDir / "project.zenigh",
+                      fs::copy_options::overwrite_existing, ec);
+
+        std::string stem = m_project->Settings().name.empty() ? "jeu" : m_project->Settings().name;
+        for (char& c : stem) {
+            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') c = '_';
+        }
+        fs::path target = outDir / (stem + playerExe.extension().string());
+        fs::copy_file(playerExe, target, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            r.status = 500;
+            r.body = "{\"ok\":false,\"error\":\"" + JsonEscape(ec.message()) + "\"}";
+            return r;
+        }
+        Logger::Info("Jeu exporté : " + target.string());
+        r.body = "{\"ok\":true,\"path\":\"" + JsonEscape(target.string()) +
+                 "\",\"directory\":\"" + JsonEscape(outDir.string()) + "\"}";
+        return r;
+    });
+
     // Fichiers du projet : le panneau « Assets » de l'éditeur.
     route("/api/assets", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
@@ -820,12 +878,46 @@ void EditorServer::RegisterRoutes() {
         GameRuntime& rt = Runtime();
         const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
         const std::string source = JsonStringField(body, "source");
+        std::string name = JsonStringField(body, "name");
         HttpServer::Response r;
         for (EntityId e : rt.GetScene().Entities()) {
             if (static_cast<int>(e.index) != id) continue;
-            const bool ok = rt.GetScripts().AttachSource(rt.GetScene().GetWorld(), e, source, "editeur.zs");
+            World& world = rt.GetScene().GetWorld();
+
+            // Le script doit exister sur le disque AVANT d'être attaché : sinon
+            // la scène enregistre un chemin que le jeu exporté ne saurait pas
+            // ouvrir, et le jeu tournerait sans scripts.
+            std::string relative;
+            if (m_project && m_project->IsOpen()) {
+                if (name.empty()) name = "script";
+                std::string safe;
+                for (const char c : name) {
+                    safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')
+                                ? c : '_';
+                }
+                if (safe.empty()) safe = "script";
+                std::error_code ec;
+                const std::filesystem::path dir = m_project->Directory() / "Scripts";
+                std::filesystem::create_directories(dir, ec);
+                std::ofstream out(dir / (safe + ".zs"), std::ios::binary | std::ios::trunc);
+                out << source;
+                out.close();
+                relative = "Scripts/" + safe + ".zs";
+            }
+
+            const bool ok = rt.GetScripts().AttachSource(world, e, source,
+                                                         relative.empty() ? "<inline>" : relative);
+            if (ok) {
+                // Chemin relatif au projet : la scène reste portable d'une
+                // machine à l'autre. « <inline> » = script non enregistré.
+                if (auto* sc = world.Get<ScriptComponent>(e)) {
+                    sc->scriptPath = relative.empty() ? "<inline>" : relative;
+                    sc->className = name;
+                }
+            }
             r.body = std::string("{\"ok\":") + (ok ? "true" : "false") +
-                     ",\"error\":\"" + JsonEscape(ok ? "" : rt.GetScripts().LastError()) + "\"}";
+                     ",\"path\":\"" + JsonEscape(relative) +
+                     "\",\"error\":\"" + JsonEscape(ok ? "" : rt.GetScripts().LastError()) + "\"}";
             return r;
         }
         r.status = 404;

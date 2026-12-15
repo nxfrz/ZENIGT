@@ -26,6 +26,7 @@ public:
         std::string webRoot;                 // répertoire de l'interface
         std::string projectsDir;             // racine des projets (liste du Hub)
         std::string openProject;             // projet à ouvrir au démarrage
+        std::string exeDir;                  // dossier de l'éditeur (trouver le lecteur)
         std::uint16_t viewportWidth = 640;
         std::uint16_t viewportHeight = 400;
     };

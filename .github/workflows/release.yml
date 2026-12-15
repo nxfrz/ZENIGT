@@ -17,6 +17,12 @@ jobs:
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build -j
       - run: ctest --test-dir build --output-on-failure
+      - name: Vérifie que l'éditeur et son interface sont installés
+        run: |
+          cmake --install build --prefix stage
+          test -x stage/bin/zenigh_editor_web
+          test -f stage/bin/web/index.html
+          ls -R stage/bin
       - run: cpack --config build/CPackConfig.cmake -G DEB -B dist
       - uses: actions/upload-artifact@v4
         with: { name: deb, path: dist/*.deb }
@@ -29,6 +35,14 @@ jobs:
       - run: cmake -S . -B build
       - run: cmake --build build --config Release
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: Vérifie que l'éditeur, le lecteur et l'interface sont installés
+        shell: bash
+        run: |
+          cmake --install build --config Release --prefix stage
+          test -f stage/bin/zenigh_editor_web.exe
+          test -f stage/bin/web/index.html
+          test -f stage/bin/zenigh_player.exe
+          ls -R stage/bin
       # L'installateur NSIS générique n'est plus publié : depuis la fusion,
       # Windows installe ZENIGH Studio (job `studio`). On vérifie seulement que
       # les règles d'installation CMake restent valides.

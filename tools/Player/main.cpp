@@ -20,6 +20,18 @@
 #include "PlayerCore.h"
 
 #ifdef _WIN32
+// Avant windows.h : `max`/`min` sont des macros GDI qui cassent std::max, et
+// sans UNICODE IDC_ARROW reste une chaîne étroite face à LoadCursorW.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef UNICODE
+#define UNICODE
+#define _UNICODE
+#endif
 #include <windows.h>
 #endif
 
@@ -30,23 +42,26 @@ using zenigh::player::PlayerCore;
 #ifdef _WIN32
 
 // Traduit une touche Win32 vers les codes du moteur.
+// Les constantes sont nommées en toutes lettres : windows.h déclare déjà
+// Escape() et certains symboles voisins, une directive `using` créerait des
+// ambiguïtés.
 int MapKey(WPARAM vk) {
-    using namespace zenigh::key;
+    namespace key = zenigh::key;
     if (vk >= 'A' && vk <= 'Z') return static_cast<int>(vk);
     if (vk >= '0' && vk <= '9') return static_cast<int>(vk);
     switch (vk) {
-    case VK_SPACE: return Space;
-    case VK_ESCAPE: return Escape;
-    case VK_RETURN: return Enter;
-    case VK_TAB: return Tab;
-    case VK_BACK: return Backspace;
-    case VK_SHIFT: return LeftShift;
-    case VK_CONTROL: return LeftCtrl;
-    case VK_UP: return Up;
-    case VK_DOWN: return Down;
-    case VK_LEFT: return Left;
-    case VK_RIGHT: return Right;
-    default: return Unknown;
+    case VK_SPACE: return key::Space;
+    case VK_ESCAPE: return key::Escape;
+    case VK_RETURN: return key::Enter;
+    case VK_TAB: return key::Tab;
+    case VK_BACK: return key::Backspace;
+    case VK_SHIFT: return key::LeftShift;
+    case VK_CONTROL: return key::LeftCtrl;
+    case VK_UP: return key::Up;
+    case VK_DOWN: return key::Down;
+    case VK_LEFT: return key::Left;
+    case VK_RIGHT: return key::Right;
+    default: return key::Unknown;
     }
 }
 
@@ -172,7 +187,8 @@ int RunWindowed(PlayerCore& player, const std::string& title) {
         if (accumulator > 0.5) {
             // Le titre affiche les images par seconde : utile pour vérifier que
             // le jeu ne s'effondre pas sur une machine modeste.
-            const double fps = player.Stats().frames / std::max(0.001, player.Stats().simulatedSeconds);
+            const double seconds = player.Stats().simulatedSeconds;
+            const double fps = static_cast<double>(player.Stats().frames) / (seconds > 0.001 ? seconds : 0.001);
             wchar_t text[128];
             swprintf(text, 128, L"ZENIGH — %hs — %.0f fps", player.Title().c_str(), fps);
             SetWindowTextW(hwnd, text);

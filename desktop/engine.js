@@ -16,7 +16,10 @@ const isWindows = process.platform === 'win32';
 // compilation courant (développement).
 function candidateDirectories({ resourcesPath, appDir, engineDir } = {}) {
   const dirs = [];
-  if (engineDir) dirs.push(engineDir);
+  // ZENIGH_ENGINE_DIR : pratique en développement et en intégration continue
+  // pour désigner un dossier de compilation sans installer l'application.
+  const forced = engineDir || process.env.ZENIGH_ENGINE_DIR;
+  if (forced) dirs.push(forced);
   if (resourcesPath) dirs.push(path.join(resourcesPath, 'engine'));
   if (appDir) {
     dirs.push(

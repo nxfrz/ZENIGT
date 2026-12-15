@@ -545,6 +545,18 @@ static void TestBuildReportsMissingPlayer() {
     fs::remove_all(root, ec);
 }
 
+// L'application s'appuie sur /api/health pour vérifier qu'elle parle au bon
+// moteur et afficher sa version.
+static void TestHealthReportsVersion() {
+    editorweb::EditorServer server;
+    server.InitForTests();
+    const HttpServer::Response response = server.HandleApi("GET", "/api/health", "");
+    CHECK(response.status == 200);
+    CHECK(Contains(response.body, "\"ok\":true"));
+    CHECK(Contains(response.body, "\"engine\":\""));
+    CHECK(Contains(response.body, "ZENIGH Studio"));
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -561,5 +573,6 @@ int main() {
     TestTexturePersistence();
     TestDuplicateAndHierarchy();
     TestBuildReportsMissingPlayer();
+    TestHealthReportsVersion();
     return testutil::Finish("EditorTests");
 }

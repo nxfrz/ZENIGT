@@ -1,5 +1,9 @@
 #include "EditorServer.h"
 
+#ifndef ZENIGH_VERSION
+#define ZENIGH_VERSION "0.0.0-hors-cmake"
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -409,6 +413,19 @@ void EditorServer::RegisterRoutes() {
     };
 
     // État complet : scène, entités, stats, scripts.
+    // Identité du moteur : l'application l'affiche et vérifie au lancement
+    // qu'elle parle bien au moteur qu'elle embarque.
+    route("/api/health", [this](const std::string&, const std::string&) {
+        HttpServer::Response r;
+        r.body = std::string("{\"ok\":true,\"app\":\"ZENIGH Studio\",\"engine\":\"") +
+                 ZENIGH_VERSION + "\",\"project\":" +
+                 ((m_project && m_project->IsOpen())
+                      ? "\"" + JsonEscape(m_project->Settings().name) + "\""
+                      : "null") +
+                 "}";
+        return r;
+    });
+
     route("/api/scene", [this](const std::string&, const std::string&) {
         HttpServer::Response r;
         r.body = SceneJson();

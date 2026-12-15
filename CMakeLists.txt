@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ZENIGH VERSION 0.1.0 LANGUAGES CXX)
+project(ZENIGH VERSION 0.4.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,7 +31,9 @@ if(ZENIGH_BUILD_TOOLS)
   add_executable(zenigh_editor_web tools/EditorWeb/main.cpp tools/EditorWeb/EditorServer.cpp)
   target_include_directories(zenigh_editor_web PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb)
   target_compile_definitions(zenigh_editor_web PRIVATE
-      ZENIGH_EDITOR_WEBROOT="${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web")
+      ZENIGH_EDITOR_WEBROOT="${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web"
+      # Version unique : celle de l'application installée, pas un numéro à part.
+      ZENIGH_VERSION="${PROJECT_VERSION}")
   target_link_libraries(zenigh_editor_web PRIVATE zenigh_ai)
   # L'interface est cherchée à côté du binaire : on la copie après le build pour
   # que l'exécutable soit utilisable hors de l'arborescence des sources.
@@ -54,6 +56,7 @@ if(ZENIGH_BUILD_TOOLS)
     add_executable(zenigh_player tools/Player/main.cpp tools/Player/PlayerCore.cpp)
   endif()
   target_include_directories(zenigh_player PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/Player)
+  target_compile_definitions(zenigh_player PRIVATE ZENIGH_VERSION="${PROJECT_VERSION}")
   target_link_libraries(zenigh_player PRIVATE zenigh_ai)
 endif()
 

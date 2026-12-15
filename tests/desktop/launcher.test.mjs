@@ -21,11 +21,6 @@ const engineDir = process.env.ZENIGH_ENGINE_DIR
   || [path.join(repo, 'build'), path.join(repo, 'build', 'Release'), path.join(repo, 'build', 'bin')]
     .find((dir) => fs.existsSync(path.join(dir, exeName)));
 
-if (!engineDir) {
-  console.log(`  —    moteur introuvable (${exeName}) : test ignoré`);
-  process.exit(0);
-}
-
 let failures = 0;
 const check = async (name, fn) => {
   try {
@@ -37,13 +32,56 @@ const check = async (name, fn) => {
   }
 };
 
-await check('le moteur est trouvé à partir du dossier de l’application', () => {
+// Ce contrôle ne demande pas Electron : il porte sur la façon dont
+// l'application est empaquetée. En 0.4.0, `engine.js` n'était pas listé dans
+// `build.files` : l'installateur démarrait puis plantait aussitôt
+// (« Cannot find module './engine' »).
+await check('le paquet contient tous les modules de l’application', () => {
+  const appDir = path.join(repo, 'desktop');
+  const pkg = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
+  const patterns = (pkg.build?.files ?? []).join(' ');
+  const modules = fs.readdirSync(appDir).filter((f) => f.endsWith('.js'));
+  assert.ok(modules.length > 0, 'aucun module dans desktop/');
+  for (const module of modules) {
+    const covered = patterns.includes('*.js') || patterns.includes(module);
+    assert.ok(covered, `${module} n’est pas empaqueté (build.files = ${patterns})`);
+  }
+});
+
+// Le lanceur doit aussi trouver le moteur dans l'installation réelle, où il
+// n'est pas à côté de main.js mais dans resources/engine.
+await check('le moteur est trouvé dans une installation empaquetée', () => {
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'zenigh_pkg_'));
+  const resources = path.join(fake, 'resources');
+  fs.mkdirSync(path.join(resources, 'engine', 'web'), { recursive: true });
+  fs.writeFileSync(path.join(resources, 'engine', exeName), '');
+  // La variable d'environnement force un dossier de développement : on la
+  // retire le temps de simuler une installation réelle.
+  const forced = process.env.ZENIGH_ENGINE_DIR;
+  delete process.env.ZENIGH_ENGINE_DIR;
+  let found;
+  try {
+    found = findEngine({ resourcesPath: resources, appDir: path.join(fake, 'resources', 'app.asar') });
+  } finally {
+    if (forced) process.env.ZENIGH_ENGINE_DIR = forced;
+  }
+  assert.ok(found, 'moteur non trouvé dans resources/engine');
+  assert.strictEqual(found.dir, path.join(resources, 'engine'));
+  assert.strictEqual(found.webRoot, path.join(resources, 'engine', 'web'));
+  fs.rmSync(fake, { recursive: true, force: true });
+});
+
+if (!engineDir) {
+  console.log(`  —    moteur introuvable (${exeName}) : contrôles de démarrage ignorés`);
+}
+
+if (engineDir) await check('le moteur est trouvé à partir du dossier de l’application', () => {
   const found = findEngine({ appDir: repo, engineDir });
   assert.ok(found, 'moteur introuvable');
   assert.ok(found.exe.endsWith(exeName));
 });
 
-await check('il démarre, écrit son adresse et sert l’éditeur', async () => {
+if (engineDir) await check('il démarre, écrit son adresse et sert l’éditeur', async () => {
   const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'zenigh_projects_'));
   const engine = await startEngine({ appDir: repo, engineDir, projectsDir: projects, timeoutMs: 20000 });
   try {
@@ -72,7 +110,7 @@ await check('il démarre, écrit son adresse et sert l’éditeur', async () => 
   }
 });
 
-await check('un dossier moteur invalide produit une erreur claire', async () => {
+if (engineDir) await check('un dossier moteur invalide produit une erreur claire', async () => {
   await assert.rejects(
     () => startEngine({ engineDir: path.join(os.tmpdir(), 'zenigh_absent_xyz'), timeoutMs: 1000 }),
     /introuvable/

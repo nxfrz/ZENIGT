@@ -116,6 +116,8 @@ int main(int argc, char** argv) {
             webRootArg = argv[++i];
         } else if (arg == "--width" && i + 1 < argc) {
             options.viewportWidth = static_cast<std::uint16_t>(std::atoi(argv[++i]));
+        } else if (arg == "--bind" && i + 1 < argc) {
+            options.bindAddress = argv[++i];
         } else if (arg == "--projects-dir" && i + 1 < argc) {
             options.projectsDir = argv[++i];
         } else if (arg == "--open-project" && i + 1 < argc) {
@@ -128,6 +130,7 @@ int main(int argc, char** argv) {
             std::printf(
                 "ZENIGH éditeur web\n"
                 "  --port N        port d'écoute (défaut 8080, 0 = libre)\n"
+                "  --bind ADRESSE  interface d'écoute (défaut 0.0.0.0, 127.0.0.1 = local seul)\n"
                 "  --webroot DIR   répertoire de l'interface\n"
                 "  --width N       largeur du viewport (défaut 640)\n"
                 "  --height N      hauteur du viewport (défaut 400)\n"
@@ -142,6 +145,7 @@ int main(int argc, char** argv) {
     std::error_code ec;
     std::filesystem::path exeDir = std::filesystem::absolute(argv[0], ec).parent_path();
     options.webRoot = ResolveWebRoot(exeDir, webRootArg);
+    options.exeDir = exeDir.string();   // sert à trouver zenigh_player pour l'export
 
     zenigh::Logger::SetSink(FileLog);
 #ifdef _WIN32

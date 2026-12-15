@@ -17,6 +17,46 @@ Tests : `ctest --preset linux` (11 suites, dont l'éditeur web).
 Sous Linux : `cmake --preset linux-ninja && cmake --build --preset linux-release && ctest --preset linux`.
 Détails : `docs/INSTALLATION.md`.
 
+## ZENIGH Studio (application de bureau)
+
+L'application installable : une fenêtre native, sans navigateur ni adresse
+locale visible. Le moteur tourne dans son propre processus et l'affiche comme
+n'importe quel logiciel ; son serveur n'écoute que sur `127.0.0.1`, jamais sur
+le réseau.
+
+    cd desktop
+    npm install
+    npm start          # en développement (moteur trouvé dans build/)
+
+    npm run dist       # installateur Windows (electron-builder, NSIS)
+
+L'application embarque `zenigh_editor_web`, `zenigh_player` et le dossier
+`web/` dans `resources/engine`. Elle choisit un port libre, attend que le
+moteur écrive son adresse, puis affiche l'éditeur. Fermer la fenêtre arrête le
+moteur.
+
+### Construire un jeu jouable
+
+Dans l'éditeur : **Projet ▸ Construire le jeu** (`Ctrl+B`). ZENIGH enregistre
+la scène, puis écrit dans `<projet>/Build` tout ce qu'il faut pour jouer, sans
+l'éditeur : les scènes, les scripts, les assets, `project.zenigh` et un
+exécutable à double-cliquer.
+
+Le lecteur s'appelle `zenigh_player` ; il ouvre le projet placé **à côté de
+lui** (pas celui d'où on le lance), donc le dossier `Build` se copie et se
+donne tel quel. En ligne de commande :
+
+    zenigh_player <dossier-du-jeu> [--headless --frames N]
+
+Les scripts attachés dans l'éditeur sont écrits dans `<projet>/Scripts/*.zs` et
+référencés par chemin relatif : le jeu exporté les exécute réellement
+(`tests/PlayerTests.cpp` vérifie qu'un script fait tourner une entité pendant
+120 frames).
+
+La poignée de main (recherche du binaire, démarrage, attente de l'adresse,
+arrêt) est testée sans Electron par `tests/desktop/launcher.test.mjs`, en CI et
+localement.
+
 ## Éditeur web (sans Qt)
 
 Un éditeur dans le navigateur, servi par le moteur lui-même : aucun paquet
@@ -24,6 +64,10 @@ externe, aucun framework front-end.
 
     cmake --build build --target zenigh_editor_web
     ./build/zenigh_editor_web --port 18095 --width 640 --height 400
+
+Cette variante reste disponible pour le développement et l'aperçu dans un
+navigateur. C'est elle que ZENIGH Studio lance en interne ; elle accepte
+`--bind 127.0.0.1` pour ne pas écouter sur le réseau.
 
 Puis ouvrir <http://localhost:18095/>. Options : `--port`, `--webroot`,
 `--width`, `--height`, `--projects-dir`. Le serveur s'arrête sur SIGINT/SIGTERM.

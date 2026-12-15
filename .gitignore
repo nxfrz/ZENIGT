@@ -12,3 +12,8 @@ secrets*
 android/.gradle/
 android/**/build/
 android/local.properties
+
+# Application de bureau (ZENIGH Studio)
+desktop/node_modules/
+desktop/engine/
+desktop/dist/

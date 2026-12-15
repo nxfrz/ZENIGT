@@ -9,7 +9,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --config Release
+      - run: cmake --build build --config Release 2>&1 | tee build.log
+        shell: bash
+      # Les journaux complets ne sont pas toujours lisibles à distance : on
+      # republie les erreurs du compilateur en annotations, visibles partout.
+      - name: Erreurs de compilation
+        if: failure()
+        shell: bash
+        run: |
+          grep -iE "error [A-Z]+[0-9]+|error:" build.log | head -20 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          exit 0
       - run: ctest --test-dir build -C Release --output-on-failure
       # Géométrie du viewport (projection, sélection au rayon, gizmos) : ces
       # calculs n'ont pas besoin de navigateur pour être vérifiés.
@@ -17,3 +28,8 @@ jobs:
         with:
           node-version: '20'
       - run: node tests/web/viewmath.test.mjs
+      # Application de bureau : poignée de main app <-> moteur (vrai binaire),
+      # vérifiée sans Electron ni écran.
+      # Le script cherche lui-même build/, build/Release ou build/bin selon
+      # la plateforme.
+      - run: node tests/desktop/launcher.test.mjs

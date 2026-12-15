@@ -626,6 +626,15 @@ const actions = {
     log('scène rechargée');
   },
   hub() { window.location.href = 'index.html'; },
+  async build() {
+    try {
+      const result = await api('/api/build', {});
+      log(`jeu exporté : ${result.path}`, 'ok');
+      log('double-cliquez cet exécutable pour jouer, sans l’éditeur', 'info');
+    } catch (err) {
+      log('export impossible : ' + err.message, 'error');
+    }
+  },
   async undo() {
     try { applyScene(await api('/api/history/undo', {})); log('annulé'); }
     catch (err) { log('rien à annuler', 'warn'); }
@@ -802,12 +811,14 @@ async function attachScript() {
   try {
     const result = await api('/api/script/attach', {
       id: state.selected,
+      name: ($('script-name').value || 'script').trim(),
       source: $('script-source').value,
     });
     if (result.ok) {
       setScriptState('script actif', 'ok');
       const entity = selectedEntity();
-      log(`script attaché à « ${entity ? entity.name : state.selected} »`, 'ok');
+      const where = result.path ? ` (enregistré dans ${result.path})` : ' (non enregistré : aucun projet ouvert)';
+      log(`script attaché à « ${entity ? entity.name : state.selected} »${where}`, 'ok');
       await refreshScene();
     } else {
       setScriptState('attachement refusé', 'bad');
@@ -900,6 +911,7 @@ function bindKeys() {
     if (ctrl && ev.key.toLowerCase() === 'd') { ev.preventDefault(); actions.duplicate(); return; }
     if (ctrl && ev.key.toLowerCase() === 's') { ev.preventDefault(); actions.save(); return; }
     if (ctrl && ev.key.toLowerCase() === 'p') { ev.preventDefault(); setPlaying(!state.playing); return; }
+    if (ctrl && ev.key.toLowerCase() === 'b') { ev.preventDefault(); actions.build(); return; }
     if (typing) {
       if (ev.key === 'Enter' && ctrl && $('script-source') === document.activeElement) {
         ev.preventDefault();

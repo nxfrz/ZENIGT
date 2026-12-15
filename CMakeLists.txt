@@ -39,6 +39,22 @@ if(ZENIGH_BUILD_TOOLS)
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/EditorWeb/web
             $<TARGET_FILE_DIR:zenigh_editor_web>/web)
+
+  # Lecteur de jeu : exécutable autonome qui ouvre un projet et le fait tourner.
+  # Sur Windows c'est une vraie fenêtre ; ailleurs il tourne en mode sans écran
+  # (utilisé par les tests).
+  if(WIN32)
+    add_executable(zenigh_player WIN32 tools/Player/main.cpp tools/Player/PlayerCore.cpp)
+    if(MSVC)
+      target_link_options(zenigh_player PRIVATE /ENTRY:wWinMainCRTStartup)
+    else()
+      target_link_options(zenigh_player PRIVATE -municode -mwindows -static)
+    endif()
+  else()
+    add_executable(zenigh_player tools/Player/main.cpp tools/Player/PlayerCore.cpp)
+  endif()
+  target_include_directories(zenigh_player PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tools/Player)
+  target_link_libraries(zenigh_player PRIVATE zenigh_ai)
 endif()
 
 if(WIN32 AND ZENIGH_BUILD_TOOLS)
@@ -87,7 +103,8 @@ endif()
 if(ZENIGH_BUILD_TOOLS)
   install(TARGETS zenigh_project_creator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
   # L'éditeur et son interface : sans eux, le Hub n'a rien à ouvrir.
-  install(TARGETS zenigh_editor_web RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
+  install(TARGETS zenigh_editor_web zenigh_player
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT runtime)
   # Le slash final est indispensable : sans lui, CMake recrée un sous-dossier
   # « web » et l'interface finit dans bin/web/web.
   install(DIRECTORY tools/EditorWeb/web/

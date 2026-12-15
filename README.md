@@ -96,6 +96,26 @@ navigateur. C'est elle que ZENIGH Studio lance en interne ; elle accepte
 Puis ouvrir <http://localhost:18095/>. Options : `--port`, `--webroot`,
 `--width`, `--height`, `--projects-dir`. Le serveur s'arrête sur SIGINT/SIGTERM.
 
+### Hiérarchie de la scène
+
+Le panneau de gauche liste **tous** les objets, avec une icône par type (🎥
+caméra, ☀ soleil, 💡 lumière, ▣ maillage, ⬢ corps physique, ◇ vide) et leurs
+composants en clair (`cube · phys · script`). Un clic sélectionne l'objet et
+arme aussitôt la manipulation dans la vue 3D : on le déplace à la souris sans
+aller chercher un outil. Double-clic : la caméra de l'éditeur se cadre sur lui.
+Glisser-déposer une ligne sur une autre en fait son enfant.
+
+L'arbre est construit par `web/hierarchy.js`, testé sans navigateur
+(`tests/web/hierarchy.test.mjs`) : une scène incohérente (parent supprimé, lien
+circulaire, fichier d'une ancienne version) n'affiche plus jamais une boucle.
+Ces liens fautifs sont coupés et signalés par ⚠ au lieu de bloquer l'éditeur.
+
+Les identifiants échangés avec l'interface commencent à 1 ; **0 signifie
+« aucun »** (pas de sélection, pas de parent). Sans ce décalage, la première
+entité de la scène — la caméra — portait l'identifiant 0 et devenait
+indistinguable du vide : impossible à sélectionner, et l'arbre se appelait
+lui-même sans fin jusqu'à vider tout l'éditeur.
+
 ### Hub et création de projet
 
 `/` ouvre le **Hub** : logo, version, état du moteur, formulaire « Nouveau

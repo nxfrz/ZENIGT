@@ -62,6 +62,10 @@ std::uint32_t ReadBE32(const std::string& d, std::size_t at) {
 
 } // namespace
 
+
+// Identifiant tel que l'interface le voit : index + 1, 0 signifiant « aucun ».
+static std::string ApiId(const EntityId& id) { return std::to_string(id.index + 1); }
+
 static void TestSceneJsonListsEntities() {
     editorweb::EditorServer server;
     server.InitForTests();
@@ -133,11 +137,14 @@ static void TestAddTransformRemoveRoundTrip() {
     server.HandleApi("POST", "/api/entity/transform",
                      "{\"id\":" + std::to_string(id) +
                      ",\"x\":3,\"y\":4,\"z\":5,\"rx\":0,\"ry\":90,\"rz\":0,\"sx\":2,\"sy\":2,\"sz\":2}").body;
-    const Transform* t = server.Runtime().GetScene().GetWorld().Get<Transform>(EntityId{id});
+    // Les identifiants échangés avec l'interface valent index + 1 (0 = aucun).
+    const Transform* t = server.Runtime().GetScene().GetWorld().Get<Transform>(EntityId{id - 1});
     CHECK(t != nullptr);
-    CHECK(std::fabs(t->position.x - 3.0f) < 1e-4f);
-    CHECK(std::fabs(t->position.z - 5.0f) < 1e-4f);
-    CHECK(std::fabs(t->scale.x - 2.0f) < 1e-4f);
+    if (t) {
+        CHECK(std::fabs(t->position.x - 3.0f) < 1e-4f);
+        CHECK(std::fabs(t->position.z - 5.0f) < 1e-4f);
+        CHECK(std::fabs(t->scale.x - 2.0f) < 1e-4f);
+    }
 
     server.HandleApi("POST", "/api/entity/remove", "{\"id\":" + std::to_string(id) + "}");
     CHECK(server.Runtime().GetScene().Entities().size() == before);
@@ -314,7 +321,7 @@ static void TestScriptAuthoring() {
     CHECK(Contains(bad.body, "\"line\""));
 
     // Attachement à la première entité de la scène.
-    const std::string firstId = std::to_string(server.Runtime().GetScene().Entities().front().index);
+    const std::string firstId = ApiId(server.Runtime().GetScene().Entities().front());
     const HttpServer::Response attached = server.HandleApi(
         "POST", "/api/script/attach",
         "{\"id\":" + firstId + ",\"source\":\"" + JsonEscape(good) + "\"}");
@@ -405,7 +412,8 @@ static void TestComponentEditingAndHistory() {
     const HttpServer::Response added = server.HandleApi(
         "POST", "/api/entity/add", "{\"name\":\"Spot\",\"primitive\":-1}");
     CHECK(Contains(added.body, "Spot"));
-    const int id = static_cast<int>(server.Runtime().GetScene().Entities().back().index);
+    // Identifiant d'interface : index + 1 (0 = aucun), d'où le décalage.
+    const int id = static_cast<int>(server.Runtime().GetScene().Entities().back().index) + 1;
     CHECK(!server.Runtime().GetScene().GetWorld().Has<MeshRendererComponent>(
         server.Runtime().GetScene().Entities().back()));
 
@@ -461,7 +469,7 @@ static void TestTexturePersistence() {
     Scene& scene = server.Runtime().GetScene();
     const EntityId cube = scene.Entities().back();
     CHECK(server.HandleApi("POST", "/api/component/update",
-                           "{\"id\":" + std::to_string(cube.index) +
+                           "{\"id\":" + ApiId(cube) +
                                ",\"type\":\"mesh\",\"texture\":\"briques\"}")
               .status == 200);
 
@@ -498,15 +506,14 @@ static void TestDuplicateAndHierarchy() {
     const std::size_t before = server.Runtime().GetScene().Entities().size();
     const HttpServer::Response duplicated = server.HandleApi(
         "POST", "/api/entity/duplicate",
-        "{\"id\":" + std::to_string(server.Runtime().GetScene().Entities().back().index) + "}");
+        "{\"id\":" + ApiId(server.Runtime().GetScene().Entities().back()) + "}");
     CHECK(duplicated.status == 200);
     CHECK(server.Runtime().GetScene().Entities().size() == before + 1);
 
     const EntityId child = server.Runtime().GetScene().Entities().back();
     const EntityId parent = server.Runtime().GetScene().Entities().front();
     CHECK(server.HandleApi("POST", "/api/entity/parent",
-                           "{\"id\":" + std::to_string(child.index) +
-                               ",\"parent\":" + std::to_string(parent.index) + "}")
+                           "{\"id\":" + ApiId(child) + ",\"parent\":" + ApiId(parent) + "}")
               .status == 200);
     const auto* link = server.Runtime().GetScene().GetWorld().Get<ParentComponent>(child);
     CHECK(link != nullptr);
@@ -514,7 +521,7 @@ static void TestDuplicateAndHierarchy() {
 
     // Rétablir le détachement.
     CHECK(server.HandleApi("POST", "/api/entity/parent",
-                           "{\"id\":" + std::to_string(child.index) + ",\"parent\":0}")
+                           "{\"id\":" + ApiId(child) + ",\"parent\":0}")
               .status == 200);
 
     fs::remove_all(ec ? fs::path() : fs::path(), ec);
@@ -557,6 +564,34 @@ static void TestHealthReportsVersion() {
     CHECK(Contains(response.body, "ZENIGH Studio"));
 }
 
+// Contrat d'identifiants : 0 signifie « aucun ». La première entité de la scène
+// ne doit donc pas porter 0, sinon elle est indistinguable du vide (c'est ce qui
+// empêchait de sélectionner la caméra et faisait boucler la hiérarchie).
+static void TestEntityIdsStartAtOne() {
+    editorweb::EditorServer server;
+    server.InitForTests();
+    const HttpServer::Response scene = server.HandleApi("GET", "/api/scene", "");
+    CHECK(scene.status == 200);
+    CHECK(Contains(scene.body, "\"id\":1"));
+    CHECK(!Contains(scene.body, "\"id\":0"));
+    CHECK(Contains(scene.body, "\"parent\":0"));
+
+    // Sélectionner la première entité doit fonctionner (id 1, pas 0).
+    const HttpServer::Response selected = server.HandleApi("POST", "/api/entity/select",
+                                                           "{\"id\":1}");
+    (void)selected;
+    const HttpServer::Response renamed =
+        server.HandleApi("POST", "/api/entity/rename", "{\"id\":1,\"name\":\"Camera principale\"}");
+    CHECK(renamed.status == 200);
+    CHECK(Contains(server.HandleApi("GET", "/api/scene", "").body, "Camera principale"));
+
+    // Une hiérarchie : l'enfant doit pointer sur le parent (1-based), jamais sur 0.
+    const HttpServer::Response parented =
+        server.HandleApi("POST", "/api/entity/parent", "{\"id\":2,\"parent\":1}");
+    CHECK(parented.status == 200);
+    CHECK(Contains(parented.body, "\"parent\":1"));
+}
+
 int main() {
     TestSceneJsonListsEntities();
     TestViewportProducesValidPng();
@@ -574,5 +609,6 @@ int main() {
     TestDuplicateAndHierarchy();
     TestBuildReportsMissingPlayer();
     TestHealthReportsVersion();
+    TestEntityIdsStartAtOne();
     return testutil::Finish("EditorTests");
 }

@@ -8,6 +8,8 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
+// Arbre de la scène : fonctions pures, testées dans tests/web/hierarchy.test.mjs.
+const { buildHierarchy, entityIcon, entityTags } = window.ZenighHierarchy;
 
 async function api(path, body) {
   const options = body === undefined
@@ -83,28 +85,31 @@ async function refreshScene(options) {
 function renderHierarchy() {
   const list = $('entity-list');
   list.innerHTML = '';
-  const all = entities();
-  const children = new Map();
-  for (const e of all) {
-    const parent = e.parent && all.some((p) => p.id === e.parent) ? e.parent : 0;
-    if (!children.has(parent)) children.set(parent, []);
-    children.get(parent).push(e);
-  }
+  const rows = buildHierarchy(entities());
 
-  const makeRow = (entity, depth) => {
+  for (const { entity, depth, note } of rows) {
     const li = document.createElement('li');
     li.className = 'entity-row' + (entity.id === state.selected ? ' selected' : '');
     li.dataset.id = entity.id;
     li.draggable = true;
-    li.style.paddingLeft = `${6 + depth * 14}px`;
+    li.style.paddingLeft = `${6 + Math.min(depth, 12) * 14}px`;
     li.style.display = 'flex';
     li.style.alignItems = 'center';
     li.style.gap = '6px';
+    const icon = entityIcon(entity);
+    li.title = `${entity.name} — ${icon.label}` + (note ? ` (${note})` : '');
 
-    const icon = document.createElement('span');
-    icon.className = 'entity-icon';
-    icon.textContent = entity.light ? '☀' : entity.camera ? '🎥' : entity.mesh ? '▣' : '◇';
-    li.appendChild(icon);
+    const glyph = document.createElement('span');
+    glyph.className = 'entity-icon';
+    glyph.textContent = icon.glyph;
+    if (note) {
+      // Un lien de parenté cassé ne doit pas passer inaperçu.
+      glyph.textContent = '⚠';
+      glyph.title = note === 'cycle'
+        ? 'lien de parenté circulaire : remis à la racine'
+        : 'parent introuvable : remis à la racine';
+    }
+    li.appendChild(glyph);
 
     const name = document.createElement('span');
     name.className = 'entity-name';
@@ -113,14 +118,15 @@ function renderHierarchy() {
 
     const marks = document.createElement('span');
     marks.className = 'entity-marks';
-    const tags = [];
-    if (entity.body) tags.push('phys');
-    if (entity.script) tags.push('script');
-    if (entity.light) tags.push(entity.light.type === 1 ? 'point' : 'soleil');
-    marks.textContent = tags.join(' · ');
+    marks.textContent = entityTags(entity).join(' · ');
     li.appendChild(marks);
 
-    li.addEventListener('click', () => select(entity.id));
+    // Un clic sélectionne ET arme la manipulation : l'objet est aussitôt
+    // déplaçable à la souris dans la vue 3D, sans aller chercher un outil.
+    li.addEventListener('click', () => {
+      select(entity.id);
+      if (state.tool === 'select') setTool('move');
+    });
     li.addEventListener('dblclick', () => { if (viewport) viewport.focus(entity.id); });
     li.addEventListener('dragstart', (ev) => {
       ev.dataTransfer.setData('text/plain', String(entity.id));
@@ -141,11 +147,9 @@ function renderHierarchy() {
     });
 
     list.appendChild(li);
-    for (const child of children.get(entity.id) || []) makeRow(child, depth + 1);
-  };
+  }
 
-  for (const root of children.get(0) || []) makeRow(root, 0);
-  if (!all.length) {
+  if (rows.length === 0) {
     const li = document.createElement('li');
     li.className = 'empty';
     li.textContent = 'Scène vide : créez une entité.';

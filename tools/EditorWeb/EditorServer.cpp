@@ -390,9 +390,15 @@ void EditorServer::Stop() {
 // L'interface ne manipule que l'indice de l'entité (stable à l'écran). On le
 // retraduit ici en EntityId vivant ; un indice périmé ne fait rien plutôt que
 // de toucher une entité recyclée.
-static EntityId EntityFromIndex(const Scene& scene, int index) {
+// Les identifiants échangés avec l'interface sont ceux de la scène, décalés de
+// un : 0 signifie « aucun » (pas de sélection, pas de parent). Sans ce décalage,
+// la première entité de la scène portait l'identifiant 0 et devenait
+// indistinguable de « rien » — la caméra ne pouvait être ni sélectionnée ni
+// placée dans un arbre.
+static EntityId EntityFromIndex(const Scene& scene, int identifier) {
+    if (identifier <= 0) return EntityId{};
     for (const EntityId id : scene.Entities()) {
-        if (static_cast<int>(id.index) == index) return id;
+        if (static_cast<int>(id.index) + 1 == identifier) return id;
     }
     return EntityId{};
 }
@@ -473,13 +479,8 @@ void EditorServer::RegisterRoutes() {
     // Supprimer : {"id":N}
     route("/api/entity/remove", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
-        const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
-        for (EntityId e : rt.GetScene().Entities()) {
-            if (static_cast<int>(e.index) == id) {
-                rt.GetScene().DestroyEntity(e);
-                break;
-            }
-        }
+        const EntityId target = EntityFromIndex(rt.GetScene(), std::atoi(JsonNumberField(body, "id", "0").c_str()));
+        if (!target.IsNull()) rt.GetScene().DestroyEntity(target);
         HttpServer::Response r;
         r.body = SceneJson();
         return r;
@@ -491,9 +492,9 @@ void EditorServer::RegisterRoutes() {
         // n'empile qu'un instantané, à la fin du geste (history=1).
         if (JsonNumberField(body, "history", "1") != "0") PushUndo();
         GameRuntime& rt = Runtime();
-        const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
+        const EntityId target = EntityFromIndex(rt.GetScene(), std::atoi(JsonNumberField(body, "id", "0").c_str()));
         for (EntityId e : rt.GetScene().Entities()) {
-            if (static_cast<int>(e.index) != id) continue;
+            if (e != target) continue;
             Transform* t = rt.GetScene().GetWorld().Get<Transform>(e);
             if (!t) break;
             t->position = {static_cast<float>(std::atof(JsonNumberField(body, "x", "0").c_str())),
@@ -893,12 +894,12 @@ void EditorServer::RegisterRoutes() {
 
     route("/api/script/attach", [this](const std::string&, const std::string& body) {
         GameRuntime& rt = Runtime();
-        const int id = std::atoi(JsonNumberField(body, "id", "-1").c_str());
+        const EntityId target = EntityFromIndex(rt.GetScene(), std::atoi(JsonNumberField(body, "id", "0").c_str()));
         const std::string source = JsonStringField(body, "source");
         std::string name = JsonStringField(body, "name");
         HttpServer::Response r;
         for (EntityId e : rt.GetScene().Entities()) {
-            if (static_cast<int>(e.index) != id) continue;
+            if (e != target) continue;
             World& world = rt.GetScene().GetWorld();
 
             // Le script doit exister sur le disque AVANT d'être attaché : sinon
@@ -1244,8 +1245,11 @@ std::string EditorServer::SceneJson() const {
         const auto* body = world.Get<RigidBody>(id);
         if (!first) out << ',';
         first = false;
-        out << "{\"id\":" << id.index << ",\"name\":\"" << JsonEscape(name ? name->name : "?") << '"';
-        if (parent) out << ",\"parent\":" << parent->parent.index;
+        out << "{\"id\":" << (id.index + 1) << ",\"name\":\"" << JsonEscape(name ? name->name : "?") << '"';
+        // Un parent mort (entité détruite entre-temps) ne doit pas apparaître :
+        // l'interface dessinerait un lien vers rien, ou pire une boucle.
+        const bool parentAlive = parent && world.IsAlive(parent->parent);
+        if (parentAlive) out << ",\"parent\":" << (parent->parent.index + 1);
         else out << ",\"parent\":0";
         if (transform) {
             out << ",\"position\":[" << transform->position.x << ',' << transform->position.y << ','
